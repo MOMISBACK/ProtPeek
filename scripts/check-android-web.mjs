@@ -524,7 +524,7 @@ async function checkSearch(client) {
   await waitFor(client, "document.querySelector('.android-app').dataset.searchState !== 'loading' && !document.querySelector('.android-results').inert", 'exact protein-associated structures');
   const proteinStructures = await client.evaluate("[...document.querySelectorAll('.android-result[data-kind=structure]')].map(el => ({id: el.dataset.id, text: el.textContent, source: el.dataset.source}))");
   assert.deepEqual(proteinStructures.map(item => item.id), ['1AON', 'AF-P0A6F5-F1'], 'An unrelated PDB structure or prediction passed the selected accession filter');
-  assert.match(proteinStructures[0].text, /Escherichia coli \(strain K12\)/);
+  assert.match(await client.evaluate("document.querySelector('.android-selected-protein').textContent"), /Escherichia coli \(strain K12\)/);
   assert.ok(!proteinStructures[0].text.includes('Homo sapiens'), 'A homolog organism replaced the selected organism');
   assert.equal(proteinStructures[0].source, 'pdb');
   assert.equal(proteinStructures[1].source, 'alphafold');
@@ -532,6 +532,13 @@ async function checkSearch(client) {
   const groups = await client.evaluate("[...document.querySelectorAll('.android-result-group > h2')].map(el => el.textContent)");
   assert.ok(groups.some(text => text.includes('PDB')) && groups.some(text => text.includes('AlphaFold')), 'Experimental and predicted models are not in separate groups');
   assert.equal(report.requests.some(request => request.url.includes('europepmc')), false, 'The UniProt-only flow queried Europe PMC');
+  const requestsBeforeSourceFilter = report.requests.length;
+  await click(client, '[data-source-filter="alphafold"]');
+  assert.deepEqual(await client.evaluate("[...document.querySelectorAll('.android-result[data-kind=structure]')].filter(el => !el.closest('[hidden]')).map(el => el.dataset.id)"), ['AF-P0A6F5-F1']);
+  await click(client, '[data-source-filter="pdb"]');
+  assert.deepEqual(await client.evaluate("[...document.querySelectorAll('.android-result[data-kind=structure]')].filter(el => !el.closest('[hidden]')).map(el => el.dataset.id)"), ['1AON']);
+  await click(client, '[data-source-filter="all"]');
+  assert.equal(report.requests.length, requestsBeforeSourceFilter, 'Source filtering refetched structures');
   await screenshot(client, 'search-selected-entry-pdb-and-alphafold');
   assert.equal(await client.evaluate('window.ProtPeekAndroidUI.back()'), true, 'Back did not restore the UniProt candidates');
   assert.deepEqual(await client.evaluate("[...document.querySelectorAll('.android-result[data-kind=protein]')].map(el => el.dataset.id)"), ['P0A6F5']);

@@ -1,6 +1,6 @@
 # ProtPeek Android prototype
 
-Android application ID: `com.protpeek.app`. Source version: **0.1.1**, version code **2**.
+Android application ID: `com.protpeek.app`. Source version: **0.1.2**, version code **3**.
 The minimum Android API is 26; a modern Android System WebView with working
 WebGL is required. Compile/target API: 36.
 
@@ -21,6 +21,10 @@ WebGL is required. Compile/target API: 36.
   displayed explicitly.
 - Open local PDB, CIF/mmCIF, BCIF and GRO files through Android's document picker,
   Open with and Share actions.
+- Compact search uses a collapsible organism filter and a prominent local-file
+  button on the initial screen. Choosing a protein replaces the large form with
+  an editable query summary. PDB/AlphaFold source filters use the current results
+  without refetching; provider failures and result limits remain visible.
 - Use the existing Mol* renderer, sequence/residue selection, cartoon/surface,
   colors, chain visibility, focus/isolation, white/black background and rotation.
 - Save and share PNG images and visible-structure PDBx/mmCIF files through native
