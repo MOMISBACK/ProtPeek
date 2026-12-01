@@ -10,7 +10,7 @@
     >
     <meta
       name="description"
-      content="ProtPeek is a local-first protein structure viewer for the browser side panel."
+      content="Install ProtPeek for Chrome, Firefox and Zotero desktop. Explore PDB, AlphaFold and local protein structures."
     >
     <link rel="canonical" href="https://momisback.github.io/ProtPeek/">
     <link rel="stylesheet" href="./styles.css">
@@ -20,6 +20,7 @@
     <header>
       <a class="brand" href="./">ProtPeek</a>
       <nav aria-label="Primary navigation">
+        <a href="#downloads">Downloads</a>
         <a href="./privacy/">Privacy</a>
         <a href="https://github.com/MOMISBACK/ProtPeek">Source</a>
       </nav>
@@ -28,8 +29,34 @@
       <h1>Protein structures, without leaving the article.</h1>
       <p class="lede">
         ProtPeek is a focused, local-first viewer that opens PDB, AlphaFold,
-        and local molecular structure files in the browser side panel.
+        and local molecular structure files in the browser side panel or Zotero desktop.
       </p>
+
+      <section id="downloads" aria-labelledby="downloads-title">
+        <h2 id="downloads-title">Get ProtPeek</h2>
+        <ul>
+          <li><strong>Chrome / Chromium:</strong> <a href="https://chromewebstore.google.com/detail/protpeek/mjiidagjpbabdncmgpabcijgndnbemck">Install from the Chrome Web Store</a>.</li>
+          <li><strong>Firefox:</strong> <a href="https://addons.mozilla.org/firefox/addon/protpeek/">Install from Firefox Add-ons</a>.</li>
+          <li><strong>Zotero desktop:</strong> <a href="https://github.com/MOMISBACK/ProtPeek/releases/download/zotero-v0.1.10/protpeek-zotero-0.1.10.xpi">Download the Zotero add-on 0.1.10 (.xpi)</a> — desktop preview.</li>
+        </ul>
+        <p>
+          For Zotero, download the XPI without unzipping it, then use
+          <strong>Tools → Plugins → Install Plugin From File</strong>.
+          In Firefox, use <strong>Save Link As</strong> to download the XPI.
+          <a href="https://github.com/MOMISBACK/ProtPeek/blob/main/zotero/README.md#installation">Installation instructions</a>
+          and <a href="https://github.com/MOMISBACK/ProtPeek/releases/tag/zotero-v0.1.10">Zotero release notes</a>.
+        </p>
+        <details>
+          <summary>Manual browser packages and source code (0.1.16)</summary>
+          <ul>
+            <li><a href="https://github.com/MOMISBACK/ProtPeek/releases/download/browser-v0.1.16/ProtPeek-0.1.16-chrome.zip">Chrome / Chromium package (.zip)</a>.</li>
+            <li><a href="https://github.com/MOMISBACK/ProtPeek/releases/download/browser-v0.1.16/ProtPeek-0.1.16-firefox.zip">Firefox development package (.zip, unsigned)</a>.</li>
+            <li><a href="https://github.com/MOMISBACK/ProtPeek/releases/download/browser-v0.1.16/ProtPeek-0.1.16-sources.zip">Source code archive (.zip)</a>.</li>
+            <li><a href="https://github.com/MOMISBACK/ProtPeek/releases/tag/browser-v0.1.16">Browser release notes</a>.</li>
+          </ul>
+          <p>Use the store links above for standard browser installation.</p>
+        </details>
+      </section>
       <div class="callout">
         No account, analytics, advertising, tracking, telemetry, or
         ProtPeek-operated backend.
