@@ -163,7 +163,7 @@ export class AndroidApp {
     });
     this.#viewer = new LazyStructureViewer(this.#host, {
       onSelection: residue => this.#panel.highlightResidue(residue),
-      onHover: residue => { this.#hover.textContent = residue === null ? '' : `Chain ${residue.chainId} · ${residue.compId} ${residue.number}${residue.insertionCode}`; this.#hover.hidden = residue === null; },
+      onHover: residue => { this.#hover.textContent = residue === null ? '' : `Chain ${residue.chainId}, ${residue.compId} ${residue.number}${residue.insertionCode}`; this.#hover.hidden = residue === null; },
       onContextLost: () => { this.#stopRotation(); this.#notify('The graphics context was lost. Reopen the structure if it does not recover.'); },
       onContextRestored: () => this.#notify('The graphics context was restored.'),
     });
@@ -432,7 +432,6 @@ export class AndroidApp {
       const protein = this.#context.protein;
       const meta = element('div', { className: 'android-selected-meta' }, [element('span', { className: 'android-accession', text: protein.accession })]);
       if (protein.sequenceLength) meta.append(element('span', { text: `${protein.sequenceLength} aa` }));
-      if (protein.reviewed) meta.append(element('span', { className: 'android-reviewed', text: 'Reviewed' }));
       const title = element('h2', { className: 'android-context-title', text: protein.gene ?? protein.title });
       if (protein.gene) title.append(element('span', { className: 'android-selected-name', text: protein.title }));
       this.#results.append(element('div', { className: 'android-selected-protein' }, [
@@ -488,7 +487,6 @@ export class AndroidApp {
     const title = element('span', { className: 'android-protein-name', text: item.title });
     const heading = element('span', { className: 'android-protein-heading' });
     if (item.gene) heading.append(element('strong', { text: item.gene }));
-    if (item.reviewed) heading.append(element('span', { className: 'android-reviewed', text: 'Reviewed', title: 'Reviewed UniProt entry' }));
     const meta = element('span', { className: 'android-protein-meta' }, [element('span', { className: 'android-accession', text: item.accession })]);
     if (item.sequenceLength) meta.append(element('span', { text: `${item.sequenceLength} aa` }));
     action.append(heading, title, element('span', { className: 'android-protein-organism', text: item.organism.name }), meta, searchGlyph(['M9 6l6 6-6 6'], 'android-protein-arrow'));
@@ -577,7 +575,7 @@ export class AndroidApp {
       this.#loaded = true; this.#panel.setMetadata(result.metadata);
       this.#frame.dataset.viewerState = 'ready'; this.#structureView.dataset.identifier = label;
       this.#modelTitle.textContent = label;
-      this.#modelMeta.textContent = `${result.metadata.atomCount.toLocaleString()} atoms · ${result.metadata.chains.length} chains · ${result.metadata.source.kind === 'alphafold' ? 'AlphaFold prediction' : result.metadata.source.kind === 'pdb' ? 'PDB structure' : 'Local file'}`;
+      this.#modelMeta.textContent = `${result.metadata.atomCount.toLocaleString()} atoms, ${result.metadata.chains.length} chains, ${result.metadata.source.kind === 'alphafold' ? 'AlphaFold prediction' : result.metadata.source.kind === 'pdb' ? 'PDB structure' : 'Local file'}`;
       this.#modelNote.textContent = result.metadata.source.kind === 'alphafold' ? 'Predicted model. Confidence is not experimental validation.' : result.data.format === 'gro' ? 'GRO: first frame only; chains and bonds are inferred.' : '';
       this.#loadStatus.textContent = ''; this.#lastLoad = undefined;
       if (remoteIdentifier) { rememberStructure(remoteIdentifier, label); this.#renderRecent(); }

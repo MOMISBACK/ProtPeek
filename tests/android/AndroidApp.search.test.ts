@@ -209,6 +209,8 @@ describe('Android UniProt selection and structure lookup', () => {
     expect(first.textContent).toContain('groEL');
     expect(first.textContent).toContain(coli.organism.name);
     expect(first.textContent).toContain(coli.accession);
+    expect(root.querySelector('.android-reviewed')).toBeNull();
+    expect(first.textContent).not.toContain('Reviewed');
     expect(mocks.structuresForProtein).not.toHaveBeenCalled();
     expect(mocks.search).not.toHaveBeenCalled();
     expect(mocks.structuresForArticle).not.toHaveBeenCalled();
@@ -230,6 +232,8 @@ describe('Android UniProt selection and structure lookup', () => {
     expect(headings.some(text => text.includes('AlphaFold'))).toBe(true);
     expect(root.querySelectorAll('.android-result[data-kind="structure"]')).toHaveLength(2);
     expect(root.textContent).toContain(salmonella.accession);
+    expect(root.querySelector('.android-reviewed')).toBeNull();
+    expect(root.querySelector('.android-selected-protein')?.textContent).not.toContain('Reviewed');
     expect(app?.handleBack()).toBe(true);
     expect(candidates()).toEqual([coli.accession, salmonella.accession]);
     expect(mocks.searchProteins).toHaveBeenCalledOnce();

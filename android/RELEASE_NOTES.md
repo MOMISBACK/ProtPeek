@@ -1,3 +1,11 @@
+# ProtPeek Android 0.1.3 — theme contrast corrections
+
+- Fix inherited search text colors and follow the system dark theme when the
+  native bridge does not provide an explicit theme.
+- Remove Reviewed labels from protein candidates and the selected protein.
+- Remove middle-dot separators from viewer metadata and residue hover labels.
+- Remove the duplicate bottom padding beneath the collapsed Customize view row.
+
 # ProtPeek Android 0.1.2 — compact search design
 
 - Prominent local-file opening action before recent structures on the initial screen.

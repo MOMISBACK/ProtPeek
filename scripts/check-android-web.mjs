@@ -269,7 +269,11 @@ function nativeStub(fixtureBase64) {
     // This origin is a temporary isolated CI server, never the user's app data.
     localStorage.clear();
     globalThis.ProtPeekAndroid = {
-      getTheme: () => matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light',
+      getTheme: () => {
+        const override = new URL(location.href).searchParams.get('nativeTheme');
+        return override === 'light' || override === 'dark'
+          ? override : matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      },
       ready: () => { state.readyCalls++; },
       openFile: () => {
         state.openCalls++;
@@ -280,6 +284,8 @@ function nativeStub(fixtureBase64) {
       exportFile: payload => { state.exports.push(JSON.parse(payload)); },
       shareFile: payload => { state.shares.push(JSON.parse(payload)); },
     };
+    // The production bridge currently omits getTheme; exercise that path too.
+    if (new URL(location.href).searchParams.get('nativeTheme') === 'absent') delete globalThis.ProtPeekAndroid.getTheme;
   })();`;
 }
 
@@ -545,6 +551,111 @@ async function checkSearch(client) {
   report.checks.push({ name: 'search-uniprot-only-then-exact-selected-entry-pdb-and-alphafold', first, proteinStructures, groups, initialRequests: 1 });
 }
 
+async function checkSearchContrast(client, name, requiredSelectors) {
+  const selectors = [
+    '.android-search-header h1', '.android-results-heading h2', '.android-context-title',
+    '.android-selected-name', '.android-structure-name', '.android-structure-id',
+    '.android-protein-heading strong', '.android-protein-name', '.android-protein-organism',
+    '.android-selected-meta', '.android-protein-meta', '.android-accession',
+    '.android-search-status', '.android-structure-facts', '.android-resolution',
+    '.android-result-tag', '.android-file-copy strong', '.android-file-copy small',
+    '.android-query', '.android-organism', '.android-organism-toggle', '.android-organism-chip',
+    '.android-results-back', '.android-query-value', '.android-edit-label', '.android-source-filter',
+    '.android-result-action', '.android-result-group > h2', '.android-recent-entry',
+  ];
+  const result = await client.evaluate(`(() => {
+    const parse = color => {
+      const match = color.match(/^rgba?\\(([^)]+)\\)$/);
+      if (!match) throw new Error('Unsupported computed color: ' + color);
+      const values = match[1].split(/[, /]+/).filter(Boolean).map(Number);
+      return [...values.slice(0, 3), values[3] ?? 1];
+    };
+    const over = (front, back) => {
+      const alpha = front[3] + back[3] * (1 - front[3]);
+      return [0, 1, 2].map(i => (front[i] * front[3] + back[i] * back[3] * (1 - front[3])) / alpha).concat(alpha);
+    };
+    const background = element => {
+      const ancestors = [];
+      for (let node = element; node; node = node.parentElement) ancestors.push(node);
+      return ancestors.reverse().reduce((color, node) => over(parse(getComputedStyle(node).backgroundColor), color), [255, 255, 255, 1]);
+    };
+    const luminance = color => color.slice(0, 3).map(value => {
+      const channel = value / 255;
+      return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+    }).reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0);
+    const visible = element => element.getClientRects().length && getComputedStyle(element).visibility !== 'hidden';
+    const check = (element, selector, pseudo) => {
+      const style = getComputedStyle(element, pseudo);
+      const bg = background(element), color = over(parse(style.color), bg);
+      const a = luminance(color), b = luminance(bg);
+      return { selector, label: element.getAttribute('aria-label') || element.textContent.trim() || element.value || selector,
+        pseudo: pseudo || null, color: style.color, background: bg, ratio: (Math.max(a, b) + .05) / (Math.min(a, b) + .05) };
+    };
+    const rows = [];
+    for (const selector of ${JSON.stringify(selectors)}) {
+      for (const element of document.querySelectorAll(selector)) if (visible(element)) rows.push(check(element, selector));
+    }
+    for (const element of document.querySelectorAll('.android-search input[placeholder]')) {
+      if (visible(element) && !element.value) rows.push(check(element, '#' + element.id, '::placeholder'));
+    }
+    return { rows, missing: ${JSON.stringify(requiredSelectors)}.filter(selector => ![...document.querySelectorAll(selector)].some(visible)),
+      reviewedElements: document.querySelectorAll('.android-search .android-reviewed').length,
+      reviewedText: /\\bReviewed\\b/.test(document.querySelector('.android-search').textContent) };
+  })()`);
+  assert.deepEqual(result.missing, [], `${name}: required search text is not visible`);
+  assert.ok(result.rows.length > 0, `${name}: no search text was checked`);
+  assert.equal(result.reviewedElements, 0, `${name}: Reviewed badge remains in the search DOM`);
+  assert.equal(result.reviewedText, false, `${name}: Reviewed text remains in the search UI`);
+  const failures = result.rows.filter(row => row.ratio < 4.5);
+  assert.deepEqual(failures, [], `${name}: text contrast is below 4.5:1`);
+  report.checks.push({ name, minimumContrast: Math.min(...result.rows.map(row => row.ratio)), checked: result.rows });
+}
+
+async function checkSearchThemeMatrix(client, origin) {
+  for (const systemTheme of ['light', 'dark']) {
+    for (const nativeTheme of ['light', 'dark', 'absent']) {
+      const label = `system-${systemTheme}-native-${nativeTheme}`;
+      await viewport(client, SIZES[0], systemTheme);
+      const previousDocument = await client.evaluate('globalThis.__ANDROID_UI_QA__?.documentId');
+      await client.call('Page.navigate', { url: `${origin}/?nativeTheme=${nativeTheme}` });
+      await waitFor(client, `document.querySelector('#app')?.dataset.ready === 'true'
+        && globalThis.__ANDROID_UI_QA__?.documentId !== ${JSON.stringify(previousDocument)}`, `${label} initial search`);
+      assert.equal(await client.evaluate("document.documentElement.getAttribute('data-native-theme')"), nativeTheme === 'absent' ? null : nativeTheme, `${label}: native theme handshake differs`);
+      assert.equal(await client.evaluate("matchMedia('(prefers-color-scheme: dark)').matches"), systemTheme === 'dark', `${label}: system theme not emulated`);
+      await checkSearchContrast(client, `${label}-initial-search-contrast`, ['.android-search-header h1', '.android-file-copy strong']);
+      await submitSearch(client, 'groEL', 'Escherichia coli');
+      await checkSearchContrast(client, `${label}-protein-candidates-contrast`, ['.android-results-heading h2', '.android-protein-name', '.android-protein-heading strong']);
+      await click(client, '.android-result[data-kind=protein] .android-result-action');
+      await waitFor(client, "document.querySelector('.android-app').dataset.searchState !== 'loading' && !document.querySelector('.android-results').inert", `${label} selected structures`);
+      await checkSearchContrast(client, `${label}-selected-structures-contrast`, ['.android-context-title', '.android-selected-name', '.android-results-heading h2', '.android-structure-name']);
+      await screenshot(client, `${label}-selected-structures`);
+    }
+  }
+}
+
+async function checkCollapsedInspector(client, name) {
+  await settled(client);
+  const geometry = await client.evaluate(`(() => {
+    const inspector = document.querySelector('.inspector');
+    const summary = document.querySelector('.customization-toggle');
+    const panel = inspector.getBoundingClientRect(), toggle = summary.getBoundingClientRect();
+    return { open: document.querySelector('.customization-panel').open,
+      inspectorHeight: panel.height, inspectorBottom: panel.bottom,
+      summaryHeight: toggle.height, summaryBottom: toggle.bottom, viewportHeight: innerHeight,
+      paddingBottom: Number.parseFloat(getComputedStyle(inspector).paddingBottom) };
+  })()`);
+  assert.equal(geometry.open, false, `${name}: customization should be collapsed`);
+  assert.equal(geometry.paddingBottom, 0, `${name}: the test viewport has no bottom safe area`);
+  assert.ok(geometry.inspectorHeight >= geometry.summaryHeight
+    && geometry.inspectorHeight - geometry.summaryHeight <= 3,
+  `${name}: collapsed customization leaves an empty panel: ${JSON.stringify(geometry)}`);
+  assert.ok(Math.abs(geometry.summaryBottom - geometry.inspectorBottom) <= 2,
+    `${name}: empty space remains below the collapsed summary`);
+  assert.ok(Math.abs(geometry.inspectorBottom - geometry.viewportHeight) <= 1,
+    `${name}: the inspector leaves unused space below it`);
+  report.checks.push({ name, ...geometry });
+}
+
 async function checkTheme(client, origin, theme) {
   await viewport(client, SIZES[0], theme);
   const old = await client.evaluate('globalThis.__ANDROID_UI_QA__?.documentId');
@@ -557,10 +668,14 @@ async function checkTheme(client, origin, theme) {
   await layout(client, `${theme}-search-360x740`);
   await screenshot(client, `${theme}-search-mobile`);
   await openLocalFixture(client);
+  await checkCollapsedInspector(client, `${theme}-initial-collapsed-customization-height`);
   await click(client, '.customization-toggle');
   for (const size of SIZES) {
     await viewport(client, size, theme);
     const label = `${theme}-viewer-${size.width}x${size.height}`;
+    await click(client, '.customization-toggle');
+    await checkCollapsedInspector(client, `${label}-collapsed-customization-height`);
+    await click(client, '.customization-toggle');
     await layout(client, label);
     await checkInspector(client, `${label}-inspector-reachable`);
     await screenshot(client, label);
@@ -619,6 +734,7 @@ try {
   await client.call('Page.addScriptToEvaluateOnNewDocument', { source: nativeStub(fixture.toString('base64')) });
   await intercept(client, hosted.origin);
   for (const theme of ['light', 'dark']) await checkTheme(client, hosted.origin, theme);
+  await checkSearchThemeMatrix(client, hosted.origin);
   assert.deepEqual(report.exceptions, [], 'Uncaught Android UI exceptions');
   assert.deepEqual(report.unexpectedRequests, [], 'An unmocked external request was attempted');
   assert.deepEqual(report.interceptionErrors, [], 'Deterministic API interception failed');
