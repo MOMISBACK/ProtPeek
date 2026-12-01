@@ -1,4 +1,4 @@
-# Unreleased — simplified UniProt search
+# ProtPeek Android 0.1.1 — simplified UniProt search
 
 - Compact UniProt-only candidate list with organism filtering and pagination.
 - Fetch experimental PDB structures and AlphaFold DB models only after selecting
