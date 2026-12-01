@@ -78,6 +78,91 @@ describe('AlphaFold loader', () => {
     expect(result.label).toBe('AF-P69905-F2');
   });
 
+  it('does not replace a missing requested fragment with another fragment', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse([
+      { entryId: 'AF-P69905-F1', cifUrl: `${origin}/files/f1.cif` },
+    ]));
+
+    await expect(loadAlphaFoldStructure(
+      'AF-P69905-F2', new AbortController().signal, fetcher,
+    )).rejects.toMatchObject({ code: 'not-found' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['P69905', 'AF-P69905-F2'])(
+    'does not download a different accession for %s', async input => {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse([
+        {
+          modelEntityId: 'AF-P0A6F5-F1', uniprotAccession: 'P0A6F5',
+          cifUrl: `${origin}/files/AF-P0A6F5-F1-model_v6.cif`,
+        },
+      ]));
+
+      await expect(loadAlphaFoldStructure(
+        input, new AbortController().signal, fetcher,
+      )).rejects.toMatchObject({ code: 'invalid-file' });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it.each(['P0A6F5', null, 69905])(
+    'rejects inconsistent declared UniProt accession %j', async uniprotAccession => {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse([
+        {
+          entryId: 'AF-P69905-F1', uniprotAccession,
+          cifUrl: `${origin}/files/model.cif`,
+        },
+      ]));
+
+      await expect(loadAlphaFoldStructure(
+        'P69905', new AbortController().signal, fetcher,
+      )).rejects.toMatchObject({ code: 'invalid-file' });
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('skips unrelated models for a bare accession and preserves the selected model identity', async () => {
+    const cifUrl = `${origin}/files/AF-P69905-F2-model_v6.cif`;
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse([
+        { entryId: 'AF-P0A6F5-F1', cifUrl: `${origin}/files/unrelated.cif` },
+        { modelEntityId: 'AF-P69905-F2', uniprotAccession: 'p69905', cifUrl },
+      ]))
+      .mockResolvedValueOnce(new Response('data_f2'));
+
+    const result = await loadAlphaFoldStructure('P69905', new AbortController().signal, fetcher);
+
+    expect(fetcher.mock.calls[1]?.[0]).toBe(cifUrl);
+    expect(result).toMatchObject({ label: 'AF-P69905-F2', source: { id: 'AF-P69905-F2' } });
+  });
+
+  it('opens and labels an exact model identified only by modelEntityId', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse([
+        { modelEntityId: 'af-p69905-f2', cifUrl: `${origin}/files/f2.cif` },
+      ]))
+      .mockResolvedValueOnce(new Response('data_f2'));
+
+    await expect(loadAlphaFoldStructure(
+      'AF-P69905-F2', new AbortController().signal, fetcher,
+    )).resolves.toMatchObject({ label: 'AF-P69905-F2', source: { kind: 'alphafold', id: 'AF-P69905-F2' } });
+  });
+
+  it.each([
+    { entryId: 'AF-P69905-F1', modelEntityId: 'AF-P69905-F2' },
+    { entryId: 'invalid', modelEntityId: 'invalid' },
+    {},
+  ])('does not invent a model identity from ambiguous metadata %j', async identity => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse([
+      { ...identity, cifUrl: `${origin}/files/model.cif` },
+    ]));
+
+    await expect(loadAlphaFoldStructure(
+      'P69905', new AbortController().signal, fetcher,
+    )).rejects.toMatchObject({ code: 'invalid-file' });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('falls back from BCIF to mmCIF download', async () => {
     const cifUrl = `${origin}/files/model.cif`;
     const fetcher = vi

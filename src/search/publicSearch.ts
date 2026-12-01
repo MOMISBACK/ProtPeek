@@ -11,6 +11,8 @@ const RCSB_DATA = 'https://data.rcsb.org/graphql';
 const EUROPE_PMC = 'https://www.ebi.ac.uk/europepmc/webservices/rest/search';
 const ALPHAFOLD = 'https://alphafold.ebi.ac.uk/api/prediction';
 const REQUEST_TIMEOUT_MS = 15_000;
+const PROTEIN_CACHE_MS = 5 * 60_000;
+const PROTEIN_CACHE_ENTRIES = 30;
 const ENTRY_QUERY = `query Entries($ids: [String!]!) {
   entries(entry_ids: $ids) {
     rcsb_id struct { title } exptl { method }
@@ -101,6 +103,24 @@ function organismQuery(organism: string | undefined): string {
   return !value ? '' : /^\d+$/.test(value)
     ? ` AND organism_id:${value}` : ` AND organism_name:${quote(value.slice(0, 160))}`;
 }
+function validCursor(value: string): boolean {
+  return value.length > 0 && value.length <= 2048 && !/\s/.test(value)
+    && ![...value].some(character => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127);
+}
+function uniprotNextCursor(header: string | null): string | undefined {
+  for (const link of header?.split(/,\s*(?=<)/) ?? []) {
+    const parts = /^\s*<([^>]+)>(.*)$/.exec(link);
+    const relation = /;\s*rel\s*=\s*(?:"([^"]+)"|([^;\s]+))/i.exec(parts?.[2] ?? '');
+    if (!(relation?.[1] ?? relation?.[2] ?? '').split(/\s+/).includes('next')) continue;
+    try {
+      const url = new URL(parts?.[1] ?? '');
+      if (url.origin !== 'https://rest.uniprot.org' || url.pathname !== '/uniprotkb/search' || url.username || url.password) continue;
+      const cursor = url.searchParams.get('cursor');
+      if (cursor && validCursor(cursor)) return cursor;
+    } catch { /* Invalid links do not authorize a next page. */ }
+  }
+  return undefined;
+}
 function proteinFrom(value: unknown): ProteinResult | undefined {
   const entry = object(value);
   const accession = text(entry?.primaryAccession);
@@ -190,7 +210,9 @@ function terminal(attribute: string, operator: string, value: string | number): 
 
 /** Public APIs only. There is no proxy, API key, account or query telemetry. */
 export function createSearchClient(fetcher: typeof fetch = fetch): SearchClient {
-  async function request(url: string, options: SearchOptions, init: RequestInit = {}, notFound = false): Promise<unknown> {
+  const proteinCache = new Map<string, { expires: number; response: SearchResponse }>();
+
+  async function request(url: string, options: SearchOptions, init: RequestInit = {}, notFound = false, responseHeaders?: (headers: Headers) => void): Promise<unknown> {
     aborted(options.signal);
     const controller = new AbortController();
     let timedOut = false;
@@ -205,6 +227,7 @@ export function createSearchClient(fetcher: typeof fetch = fetch): SearchClient 
         ? 'Service rate limit reached. Try again later.' : `Service returned HTTP ${response.status}.`);
       const json: unknown = await response.json();
       aborted(options.signal);
+      responseHeaders?.(response.headers);
       return json;
     } catch (error) {
       aborted(options.signal);
@@ -226,11 +249,18 @@ export function createSearchClient(fetcher: typeof fetch = fetch): SearchClient 
     }
   }
 
-  async function uniprot(query: string, state: WorkState, options: SearchOptions, accession?: string): Promise<void> {
+  async function uniprot(query: string, state: WorkState, options: SearchOptions, accession?: string, paginate = false): Promise<void> {
     const fields = 'accession,id,protein_name,gene_names,organism_name,organism_id,reviewed,length';
+    const params = new URLSearchParams({ query: query + organismQuery(options.organism), format: 'json', fields, size: String(pageSize(options)) });
+    if (paginate && options.cursor) params.set('cursor', options.cursor);
     const url = accession ? `${UNIPROT}/${encodeURIComponent(accession)}.json`
-      : `${UNIPROT}/search?${new URLSearchParams({ query: query + organismQuery(options.organism), format: 'json', fields, size: String(pageSize(options)) })}`;
-    const payload = await request(url, options, {}, Boolean(accession));
+      : `${UNIPROT}/search?${params}`;
+    let nextCursor: string | undefined;
+    const payload = await request(url, options, {}, Boolean(accession), paginate ? headers => {
+      nextCursor = accession ? undefined : uniprotNextCursor(headers.get('link'));
+      const total = headers.get('x-total-results');
+      if (total !== null && /^\d+$/.test(total) && Number.isSafeInteger(Number(total))) state.response.totalProteins = Number(total);
+    } : undefined);
     if (payload === null) return;
     const records = accession ? [payload] : at(payload, 'results');
     if (!Array.isArray(records)) throw new Error('UniProt returned invalid search data.');
@@ -240,7 +270,15 @@ export function createSearchClient(fetcher: typeof fetch = fetch): SearchClient 
       throw new Error('UniProt returned a different accession; select its current entry explicitly.');
     }
     state.response.proteins.push(...results);
-    if (!accession && records.length >= pageSize(options)) state.response.hasMore = true;
+    if (paginate) {
+      if (nextCursor !== undefined && nextCursor === options.cursor) {
+        issue(state, 'uniprot', 'UniProt did not advance to a new page. Start a new search to refresh the results.', 'warning');
+        nextCursor = undefined;
+      }
+      state.response.hasMore = nextCursor !== undefined;
+      if (nextCursor !== undefined) state.response.nextCursor = nextCursor;
+      if (accession) state.response.totalProteins = results.length;
+    } else if (!accession && records.length >= pageSize(options)) state.response.hasMore = true;
   }
 
   async function articles(query: string, state: WorkState, options: SearchOptions): Promise<void> {
@@ -376,6 +414,42 @@ export function createSearchClient(fetcher: typeof fetch = fetch): SearchClient 
     return finish(state);
   }
 
+  async function searchProteins(value: string, options: SearchOptions = {}): Promise<SearchResponse> {
+    aborted(options.signal);
+    let query: string;
+    try {
+      query = normalizeQuery(value);
+      if (options.cursor !== undefined && !validCursor(options.cursor)) {
+        throw new Error('Invalid UniProt page cursor. Start a new search.');
+      }
+    } catch (error) {
+      const state = empty(value);
+      issue(state, 'input', error instanceof Error ? error.message : 'Invalid query.');
+      return finish(state);
+    }
+    const key = JSON.stringify([query, options.organism?.trim() ?? '', pageSize(options), options.cursor ?? '']);
+    const cached = proteinCache.get(key);
+    if (cached && cached.expires > Date.now()) {
+      proteinCache.delete(key); proteinCache.set(key, cached);
+      return structuredClone(cached.response);
+    }
+    if (cached) proteinCache.delete(key);
+    const state = empty(query);
+    const accession = UniProtIdentifier.parse(query.replace(/^UniProt\s*:\s*/i, ''))?.canonicalValue;
+    const proteinQuery = `(gene_exact:${quote(query)} OR protein_name:${quote(query)})`;
+    await attempt(state, 'uniprot', () => uniprot(proteinQuery, state, options, accession, true));
+    const response = finish(state);
+    if (response.state === 'complete') {
+      for (const [cacheKey, entry] of proteinCache) if (entry.expires <= Date.now()) proteinCache.delete(cacheKey);
+      proteinCache.set(key, { expires: Date.now() + PROTEIN_CACHE_MS, response: structuredClone(response) });
+      while (proteinCache.size > PROTEIN_CACHE_ENTRIES) {
+        const oldest = proteinCache.keys().next().value;
+        if (oldest !== undefined) proteinCache.delete(oldest);
+      }
+    }
+    return response;
+  }
+
   async function search(value: string, options: SearchOptions = {}): Promise<SearchResponse> {
     aborted(options.signal);
     let query: string;
@@ -410,11 +484,12 @@ export function createSearchClient(fetcher: typeof fetch = fetch): SearchClient 
     return finish(state);
   }
 
-  return { search, structuresForArticle, structuresForProtein };
+  return { search, searchProteins, structuresForArticle, structuresForProtein };
 }
 
 // Resolve fetch lazily so browser/native runtimes and test fetch injection work alike.
 export const search: SearchClient['search'] = (query, options) => createSearchClient().search(query, options);
+export const searchProteins: SearchClient['searchProteins'] = (query, options) => createSearchClient().searchProteins(query, options);
 export const structuresForProtein: SearchClient['structuresForProtein'] = (protein, options) =>
   createSearchClient().structuresForProtein(protein, options);
 export const structuresForArticle: SearchClient['structuresForArticle'] = (article, options) =>

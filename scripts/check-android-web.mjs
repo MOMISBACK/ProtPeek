@@ -339,7 +339,17 @@ async function intercept(client, origin) {
         const requested = JSON.parse(request.postData || '{}').variables?.ids || [];
         payload = { data: { entries: requested.map(id => entryFixture(id, id === '1AON')) } };
       } else if (url.hostname === 'alphafold.ebi.ac.uk' && url.pathname === '/api/prediction/P0A6F5') {
-        payload = {}; status = 404;
+        payload = [{
+          modelEntityId: 'AF-P0A6F5-F1', uniprotAccession: 'P0A6F5',
+          uniprotDescription: 'GroEL prediction UI fixture',
+          organismScientificName: 'Escherichia coli (strain K12)', taxId: 83333,
+          cifUrl: 'https://alphafold.ebi.ac.uk/files/AF-P0A6F5-F1-model_v6.cif',
+        }, {
+          modelEntityId: 'AF-P69905-F1', uniprotAccession: 'P69905',
+          uniprotDescription: 'Unrelated prediction UI fixture',
+          organismScientificName: 'Homo sapiens', taxId: 9606,
+          cifUrl: 'https://alphafold.ebi.ac.uk/files/AF-P69905-F1-model_v6.cif',
+        }];
       } else {
         report.unexpectedRequests.push({ method: request.method, url: url.href });
         await client.call('Fetch.failRequest', { requestId, errorReason: 'BlockedByClient' }); return;
@@ -503,27 +513,29 @@ async function checkSearch(client) {
   assert.equal(first.state, 'complete', 'Mocked search unexpectedly failed');
   assert.equal(first.proteins.length, 1); assert.equal(first.proteins[0].id, 'P0A6F5');
   assert.match(first.proteins[0].text, /Escherichia coli \(strain K12\)/);
-  assert.equal(first.articles, 1); assert.equal(first.structures, 0, 'A gene search automatically selected a structure');
+  assert.equal(first.articles, 0, 'The UniProt page included publications');
+  assert.equal(first.structures, 0, 'A gene search automatically selected a structure');
+  assert.equal(report.requests.length, 1, 'Initial UniProt search prefetched other providers');
   const queryRequest = report.requests.find(request => request.url.startsWith('https://rest.uniprot.org/uniprotkb/search?'));
   assert.ok(queryRequest, 'UniProt request was not observed');
   assert.match(new URL(queryRequest.url).searchParams.get('query'), /organism_name:"Escherichia coli"/, 'Organism filter was dropped');
-  await screenshot(client, 'search-protein-organism-and-publication-fixtures');
+  await screenshot(client, 'search-uniprot-candidates');
   await click(client, '.android-result[data-kind=protein] .android-result-action');
   await waitFor(client, "document.querySelector('.android-app').dataset.searchState !== 'loading' && !document.querySelector('.android-results').inert", 'exact protein-associated structures');
   const proteinStructures = await client.evaluate("[...document.querySelectorAll('.android-result[data-kind=structure]')].map(el => ({id: el.dataset.id, text: el.textContent, source: el.dataset.source}))");
-  assert.deepEqual(proteinStructures.map(item => item.id), ['1AON'], 'Mismatched protein accession was not excluded');
+  assert.deepEqual(proteinStructures.map(item => item.id), ['1AON', 'AF-P0A6F5-F1'], 'An unrelated PDB structure or prediction passed the selected accession filter');
   assert.match(proteinStructures[0].text, /Escherichia coli \(strain K12\)/);
   assert.ok(!proteinStructures[0].text.includes('Homo sapiens'), 'A homolog organism replaced the selected organism');
   assert.equal(proteinStructures[0].source, 'pdb');
-  assert.equal(await client.evaluate('window.ProtPeekAndroidUI.back()'), true, 'Back did not restore the protein/article candidates');
-  await click(client, '.android-result[data-kind=article] .android-result-action');
-  await waitFor(client, "document.querySelector('.android-app').dataset.searchState !== 'loading' && !document.querySelector('.android-results').inert", 'primary publication-associated structures');
-  const articleStructures = await client.evaluate("[...document.querySelectorAll('.android-result[data-kind=structure]')].map(el => el.dataset.id)");
-  assert.deepEqual(articleStructures, ['1AON'], 'An unrelated primary citation was presented as associated');
-  const articleQuery = report.requests.some(request => request.url.startsWith('https://search.rcsb.org/') && (request.postData || '').includes('rcsb_primary_citation.pdbx_database_id_DOI') && (request.postData || '').includes(FIXTURE_DOI));
-  assert.equal(articleQuery, true, 'Article-to-PDB lookup did not use the exact primary DOI field');
-  report.checks.push({ name: 'search-native-UI-organism-protein-and-primary-article-association', first, proteinStructures, articleStructures, exactDoiQuery: true });
-  await screenshot(client, 'search-exact-primary-article-association-fixture');
+  assert.equal(proteinStructures[1].source, 'alphafold');
+  assert.equal(await client.evaluate("document.querySelectorAll('.android-result[data-kind=protein]').length"), 0, 'The selected protein was repeated as a candidate');
+  const groups = await client.evaluate("[...document.querySelectorAll('.android-result-group > h2')].map(el => el.textContent)");
+  assert.ok(groups.some(text => text.includes('PDB')) && groups.some(text => text.includes('AlphaFold')), 'Experimental and predicted models are not in separate groups');
+  assert.equal(report.requests.some(request => request.url.includes('europepmc')), false, 'The UniProt-only flow queried Europe PMC');
+  await screenshot(client, 'search-selected-entry-pdb-and-alphafold');
+  assert.equal(await client.evaluate('window.ProtPeekAndroidUI.back()'), true, 'Back did not restore the UniProt candidates');
+  assert.deepEqual(await client.evaluate("[...document.querySelectorAll('.android-result[data-kind=protein]')].map(el => el.dataset.id)"), ['P0A6F5']);
+  report.checks.push({ name: 'search-uniprot-only-then-exact-selected-entry-pdb-and-alphafold', first, proteinStructures, groups, initialRequests: 1 });
 }
 
 async function checkTheme(client, origin, theme) {

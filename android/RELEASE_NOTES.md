@@ -1,3 +1,14 @@
+# Unreleased — simplified UniProt search
+
+- Compact UniProt-only candidate list with organism filtering and pagination.
+- Fetch experimental PDB structures and AlphaFold DB models only after selecting
+  a specific UniProt entry; separate the two sources in the results.
+- Five-minute bounded memory caches avoid repeated lookups. A new search can
+  replace a pending request, and Back restores the protein list and scroll.
+- Reject mismatched AlphaFold models instead of substituting another fragment.
+
+The signed 0.1.0 artifacts below predate these source changes.
+
 # ProtPeek Android 0.1.0 — prototype
 
 - Central protein/gene/organism and article-title/DOI/PMID search.

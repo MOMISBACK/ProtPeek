@@ -55,8 +55,12 @@ export interface SearchResponse {
   articles: ArticleResult[];
   structures: StructureResult[];
   issues: SearchIssue[];
-  /** Only a bounded first page is retrieved. Refine the query when true. */
+  /** More results may exist; UniProt-only searches expose nextCursor. */
   hasMore: boolean;
+  /** Opaque next-page token for searchProteins; never a fetch URL. */
+  nextCursor?: string;
+  /** UniProt's reported total, when the response exposes it. */
+  totalProteins?: number;
   state: 'complete' | 'partial' | 'unavailable';
 }
 
@@ -66,10 +70,13 @@ export interface SearchOptions {
   organism?: string;
   /** Per-source first-page size; bounded to 1–25. */
   limit?: number;
+  /** Next-page token returned by searchProteins. Ignored by other methods. */
+  cursor?: string;
 }
 
 export interface SearchClient {
   search(query: string, options?: SearchOptions): Promise<SearchResponse>;
+  searchProteins(query: string, options?: SearchOptions): Promise<SearchResponse>;
   structuresForProtein(protein: ProteinResult | string, options?: SearchOptions): Promise<SearchResponse>;
   structuresForArticle(article: ArticleResult, options?: SearchOptions): Promise<SearchResponse>;
 }
