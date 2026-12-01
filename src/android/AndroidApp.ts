@@ -12,15 +12,15 @@ import { button, element, setHidden } from '../ui/components/dom';
 import { StructurePanel } from '../ui/components/StructurePanel';
 import { ViewerBackgroundPreference } from '../ui/viewerBackgroundPreference';
 import {
-  search, structuresForProtein, structuresForArticle,
-  type SearchResponse, type ProteinResult, type ArticleResult, type StructureResult,
+  createSearchClient,
+  type SearchResponse, type ProteinResult, type StructureResult,
 } from '../search';
 import { androidFetch, decodeOpenedFile, MAX_ANDROID_FILE_BYTES, nativeHost, sendExport } from './host';
 import { recentStructures, rememberStructure } from './recent';
 
 type Loader = (signal: AbortSignal) => Promise<LoadedStructureData>;
 type Screen = 'search' | 'structure';
-interface ResultContext { kind: 'protein' | 'article'; title: string; }
+interface ResultContext { kind: 'protein'; protein: ProteinResult; }
 
 function icon(label: string, paths: readonly string[], className = ''): HTMLButtonElement {
   const result = button('', { className: `android-icon ${className}`, title: label });
@@ -61,7 +61,10 @@ export class AndroidApp {
   readonly #results = element('div', { className: 'android-results' });
   readonly #recent = element('section', { className: 'android-recent' });
   readonly #searchStatus = element('p', { className: 'android-search-status' });
-  readonly #resultsBack = button('Back to results', { className: 'android-text' });
+  readonly #resultsBack = button('Back to proteins', { className: 'android-text' });
+  readonly #loadMore = button('Show more proteins', { className: 'android-secondary android-load-more' });
+  readonly #searchClient = createSearchClient();
+  readonly #structureCache = new Map<string, { response: SearchResponse; expires: number }>();
   readonly #fileInput = element('input', { className: 'visually-hidden' });
   readonly #frame = element('section', { className: 'viewer-frame android-frame' });
   readonly #host = element('div', { className: 'viewer-host' });
@@ -97,7 +100,9 @@ export class AndroidApp {
   #searchGeneration = 0;
   #response: SearchResponse | undefined;
   #context: ResultContext | undefined;
-  #previousResponses: Array<{ response: SearchResponse; context: ResultContext | undefined }> = [];
+  #previousResponses: Array<{ response: SearchResponse; context: ResultContext | undefined; scrollTop: number }> = [];
+  #submittedQuery = '';
+  #submittedOrganism = '';
   #toastTimer: number | undefined;
 
   readonly #fileOpened = (event: Event): void => {
@@ -198,7 +203,12 @@ export class AndroidApp {
     if (this.#expanded) { this.#setExpanded(false); this.#expand.focus(); return true; }
     if (this.#screen === 'structure') { this.#show('search'); return true; }
     const previous = this.#previousResponses.pop();
-    if (previous) { this.#searchController?.abort(); this.#searchGeneration++; this.#searchButton.disabled = false; this.#results.inert = false; this.#context = previous.context; this.#renderResponse(previous.response); return true; }
+    if (previous) {
+      this.#searchController?.abort(); this.#searchGeneration++; this.#searchButton.disabled = false;
+      this.#results.inert = false; this.#results.setAttribute('aria-busy', 'false');
+      this.#context = previous.context; this.#renderResponse(previous.response);
+      this.#searchView.scrollTop = previous.scrollTop; return true;
+    }
     return false;
   }
 
@@ -214,16 +224,16 @@ export class AndroidApp {
     this.#header.append(brand, nav);
     this.#searchTab.onclick = () => this.#show('search');
     this.#structureTab.onclick = () => this.#show('structure');
-    this.#query.type = 'search'; this.#query.placeholder = 'Protein, gene, ID, DOI or article title';
+    this.#query.type = 'search'; this.#query.placeholder = 'Protein, gene or UniProt ID';
     this.#query.id = 'android-query'; this.#organism.id = 'android-organism';
     this.#query.maxLength = 400; this.#query.autocomplete = 'off'; this.#query.spellcheck = false;
-    this.#query.setAttribute('aria-label', 'Protein, gene, structure identifier or article');
-    this.#organism.type = 'search'; this.#organism.placeholder = 'Organism for proteins, optional'; this.#organism.maxLength = 100;
+    this.#query.setAttribute('aria-label', 'Protein, gene or UniProt ID');
+    this.#organism.type = 'search'; this.#organism.placeholder = 'Organism (optional)'; this.#organism.maxLength = 100;
     this.#organism.setAttribute('aria-label', 'Organism filter for protein results');
     const queryRow = element('div', { className: 'android-query-row' }, [this.#query, this.#searchButton]);
     const form = element('form', { className: 'android-search-form' }, [queryRow, this.#organism]);
     this.#searchButton.type = 'submit';
-    form.onsubmit = event => { event.preventDefault(); this.#previousResponses = []; void this.#find(); this.#query.blur(); this.#organism.blur(); };
+    form.onsubmit = event => { event.preventDefault(); void this.#find(); this.#query.blur(); this.#organism.blur(); };
     const open = button('Open a local file', { className: 'android-secondary' });
     open.onclick = () => {
       try { const host = nativeHost(); if (host) host.openFile(); else this.#fileInput.click(); }
@@ -231,18 +241,14 @@ export class AndroidApp {
     };
     this.#fileInput.type = 'file'; this.#fileInput.id = 'android-file-input'; this.#fileInput.accept = '.pdb,.cif,.mmcif,.bcif,.gro';
     this.#fileInput.onchange = () => { const file = this.#fileInput.files?.[0]; this.#fileInput.value = ''; if (file) void this.openFile(file); };
-    const examples = element('div', { className: 'android-examples' });
-    for (const text of ['groEL', '1AON', 'P0A6F5']) {
-      const example = button(text, { className: 'android-example' });
-      example.onclick = () => { this.#query.value = text; this.#previousResponses = []; void this.#find(); };
-      examples.append(example);
-    }
     this.#searchStatus.setAttribute('role', 'status'); this.#searchStatus.setAttribute('aria-live', 'polite');
     this.#resultsBack.onclick = () => this.handleBack();
+    this.#loadMore.onclick = () => { void this.#findMore(); };
+    this.#loadMore.hidden = true;
+    const searchHeader = element('div', { className: 'android-search-header' }, [element('h1', { text: 'Search UniProt' }), form]);
     this.#searchView.append(
-      element('div', { className: 'android-intro' }, [element('h1', { text: 'Find a protein. See its structure.' }), element('p', { text: 'Search proteins, genes and structures, or find structures associated with a publication.' })]),
-      form, examples, element('div', { className: 'android-file-row' }, [open, element('span', { text: 'PDB · CIF · BCIF · GRO' })]), this.#fileInput,
-      this.#searchStatus, this.#resultsBack, this.#results, this.#recent,
+      searchHeader, this.#resultsBack, this.#searchStatus, this.#results, this.#loadMore, this.#recent,
+      element('div', { className: 'android-file-row' }, [open, element('span', { text: 'PDB · CIF · BCIF · GRO' })]), this.#fileInput,
     );
     const modelHeader = element('div', { className: 'android-model-header' }, [this.#modelTitle, this.#modelMeta, this.#modelNote]);
     this.#cancel.onclick = () => this.#cancelLoad();
@@ -298,38 +304,67 @@ export class AndroidApp {
 
   async #find(): Promise<void> {
     const query = this.#query.value.trim();
-    if (query.length < 2) { this.#searchStatus.textContent = 'Enter a protein, gene, identifier or article.'; return; }
-    await this.#runSearch(query, signal => search(query, { signal, organism: this.#organism.value.trim(), limit: 16 }));
+    if (query.length < 2) { this.#searchStatus.textContent = 'Enter a protein, gene or UniProt ID.'; return; }
+    this.#previousResponses = [];
+    this.#submittedQuery = query; this.#submittedOrganism = this.#organism.value.trim();
+    this.#searchView.scrollTop = 0;
+    await this.#runSearch(query, signal => this.#searchClient.searchProteins(query, { signal, organism: this.#submittedOrganism, limit: 20 }));
+  }
+  async #findMore(): Promise<void> {
+    const previous = this.#response, cursor = previous?.nextCursor;
+    if (!previous || !cursor || this.#context || this.#shell.dataset.searchState === 'loading') return;
+    await this.#runSearch(this.#submittedQuery, async signal => {
+      const page = await this.#searchClient.searchProteins(this.#submittedQuery, { signal, organism: this.#submittedOrganism, limit: 20, cursor });
+      const proteins = [...new Map([...previous.proteins, ...page.proteins].map(protein => [protein.accession, protein])).values()];
+      // Keep the cursor on failure so a transient service error does not strand the list.
+      return page.state === 'unavailable'
+        ? { ...previous, state: 'partial', issues: page.issues }
+        : { ...page, proteins };
+    });
   }
   async #runSearch(label: string, request: (signal: AbortSignal) => Promise<SearchResponse>, context?: ResultContext): Promise<void> {
     this.#searchController?.abort(); const controller = new AbortController(); this.#searchController = controller;
     this.#context = context;
     const generation = ++this.#searchGeneration;
     this.#shell.dataset.searchState = 'loading';
-    this.#searchStatus.textContent = `Searching ${label}…`; this.#searchButton.disabled = true; this.#results.inert = true;
+    this.#searchStatus.textContent = `Searching ${label}…`; this.#results.inert = true;
+    this.#results.setAttribute('aria-busy', 'true'); this.#loadMore.disabled = true;
+    this.#resultsBack.hidden = this.#previousResponses.length === 0;
     try {
       const response = await request(controller.signal);
       if (generation !== this.#searchGeneration || this.#disposed) return;
       this.#renderResponse(response);
     } catch (error) {
-      if (!controller.signal.aborted && !this.#disposed) { this.#searchStatus.textContent = `Search could not be completed. ${issueMessage(error)}`; this.#shell.dataset.searchState = 'unavailable'; }
+      if (generation === this.#searchGeneration && !controller.signal.aborted && !this.#disposed) { this.#searchStatus.textContent = `Search could not be completed. ${issueMessage(error)}`; this.#shell.dataset.searchState = 'unavailable'; }
     } finally {
-      if (generation === this.#searchGeneration) { this.#searchButton.disabled = false; this.#results.inert = false; }
+      if (generation === this.#searchGeneration) { this.#results.inert = false; this.#results.setAttribute('aria-busy', 'false'); this.#loadMore.disabled = false; }
     }
   }
   #renderResponse(response: SearchResponse): void {
     this.#shell.dataset.searchState = response.state;
     this.#response = response; this.#results.replaceChildren();
     this.#resultsBack.hidden = this.#previousResponses.length === 0;
-    const count = this.#context ? response.structures.length : response.proteins.length + response.structures.length + response.articles.length;
-    const empty = this.#context?.kind === 'article' ? 'No structures with this article as their primary publication were found.' : this.#context?.kind === 'protein' ? 'No structures could be confirmed for this exact protein accession.' : 'No matching results were found.';
-    this.#searchStatus.textContent = response.state === 'unavailable' ? 'Search services are currently unavailable.' : count === 0 && response.state === 'partial' ? 'No results could be confirmed. Some sources could not be reached.' : count === 0 ? empty : `${count} ${this.#context ? 'structures' : 'results'}`;
-    if (this.#context) this.#results.append(element('h2', { className: 'android-context-title', text: this.#context.title }));
+    const count = this.#context ? response.structures.length : response.proteins.length;
+    const empty = this.#context ? 'No structures could be confirmed for this UniProt entry.' : 'No matching UniProt entries.';
+    const total = response.totalProteins;
+    this.#searchStatus.textContent = response.state === 'unavailable' ? 'Search services are currently unavailable.' : count === 0 && response.state === 'partial' ? 'No results could be confirmed. Some sources could not be reached.' : count === 0 ? empty : this.#context ? `${count} structures` : `${count}${total !== undefined && total > count ? ` of ${total.toLocaleString()}` : ''} proteins`;
+    if (this.#context) {
+      const protein = this.#context.protein;
+      this.#results.append(element('div', { className: 'android-selected-protein' }, [
+        element('h2', { className: 'android-context-title', text: protein.gene ? `${protein.gene} · ${protein.title}` : protein.title }),
+        element('p', { text: `${protein.organism.name} · ${protein.accession}` }),
+      ]));
+    }
     for (const issue of response.issues) this.#results.append(element('p', { className: 'android-search-issue', text: `${issue.source}: ${issue.message}` }));
-    this.#appendGroup('Proteins', response.proteins, item => this.#proteinCard(item));
-    this.#appendGroup('Structures', response.structures, item => this.#structureCard(item));
-    this.#appendGroup('Publications', response.articles, item => this.#articleCard(item));
-    if (response.hasMore) this.#results.append(element('p', { className: 'android-results-note', text: 'Refine your search or organism to narrow these results.' }));
+    if (this.#context) {
+      this.#appendGroup('PDB', response.structures.filter(item => item.source === 'pdb'), item => this.#structureCard(item));
+      this.#appendGroup('AlphaFold DB', response.structures.filter(item => item.source === 'alphafold'), item => this.#structureCard(item));
+      if (response.hasMore) this.#results.append(element('p', { className: 'android-results-note', text: 'Showing the first available structures for this entry.' }));
+    } else {
+      for (const protein of response.proteins) this.#results.append(this.#proteinCard(protein));
+    }
+    this.#loadMore.hidden = Boolean(this.#context) || !response.nextCursor;
+    this.#loadMore.disabled = false;
   }
   #appendGroup<T>(title: string, items: readonly T[], make: (item: T) => HTMLElement): void {
     if (!items.length) return;
@@ -340,24 +375,40 @@ export class AndroidApp {
     return element('article', { className: 'android-result' }, [element('div', { className: 'android-result-top' }, [element('span', { className: 'android-result-tag', text: tag })]), element('h3', { text: title }), element('p', { text: description })]);
   }
   #proteinCard(item: ProteinResult): HTMLElement {
-    const card = this.#card(item.title, `${item.organism.name} · ${item.accession}${item.gene ? ` · ${item.gene}` : ''}`, item.reviewed ? 'Reviewed · UniProt' : 'UniProt');
+    const card = element('article', { className: 'android-result android-protein-result' });
     card.dataset.kind = 'protein'; card.dataset.id = item.accession;
-    const action = button('Find structures', { className: 'android-result-action' });
-    action.onclick = () => { if (this.#response) this.#previousResponses.push({ response: this.#response, context: this.#context }); void this.#runSearch(item.title, signal => structuresForProtein(item, { signal, limit: 20 }), { kind: 'protein', title: `${item.title} · ${item.accession}` }); };
-    if (this.#context?.kind !== 'protein') card.append(action); return card;
+    const action = button('', { className: 'android-result-action android-protein-choice' });
+    action.setAttribute('aria-label', `${item.gene ? `${item.gene}, ` : ''}${item.title}, ${item.organism.name}, ${item.accession}. Find structures`);
+    const title = element('span', { className: 'android-protein-name', text: item.title });
+    const heading = element('span', { className: 'android-protein-heading' });
+    if (item.gene) heading.append(element('strong', { text: item.gene }));
+    heading.append(title);
+    if (item.reviewed) { const reviewed = element('span', { className: 'android-reviewed', text: '✓', title: 'Reviewed UniProt entry' }); reviewed.setAttribute('aria-label', 'Reviewed'); heading.append(reviewed); }
+    const meta = [item.organism.name, item.accession, item.sequenceLength ? `${item.sequenceLength} aa` : undefined].filter(Boolean).join(' · ');
+    action.append(heading, element('span', { className: 'android-protein-meta', text: meta }), element('span', { className: 'android-protein-arrow', text: '›' }));
+    action.onclick = () => {
+      if (this.#response) this.#previousResponses.push({ response: this.#response, context: this.#context, scrollTop: this.#searchView.scrollTop });
+      this.#searchView.scrollTop = 0;
+      void this.#runSearch(item.title, async signal => {
+        const cached = this.#structureCache.get(item.accession);
+        if (cached && cached.expires > Date.now()) return structuredClone(cached.response);
+        const response = await this.#searchClient.structuresForProtein(item, { signal, limit: 20 });
+        if (!signal.aborted && response.state === 'complete') {
+          this.#structureCache.delete(item.accession);
+          this.#structureCache.set(item.accession, { response: structuredClone(response), expires: Date.now() + 300_000 });
+          const oldest = this.#structureCache.keys().next().value;
+          if (this.#structureCache.size > 20 && oldest !== undefined) this.#structureCache.delete(oldest);
+        }
+        return response;
+      }, { kind: 'protein', protein: item });
+    };
+    card.append(action); return card;
   }
   #structureCard(item: StructureResult): HTMLElement {
     const facts = [item.identifier, item.proteinAccession, ...new Set(item.organisms.map(organism => organism.name)), item.method, item.resolution ? `${item.resolution} Å` : undefined].filter(Boolean).join(' · ');
     const card = this.#card(item.title, facts, item.source === 'alphafold' ? 'Prediction · AlphaFold' : 'Experimental · PDB');
     card.dataset.kind = 'structure'; card.dataset.id = item.identifier; card.dataset.source = item.source;
     const action = button('Open structure', { className: 'android-result-action' }); action.onclick = () => { void this.openIdentifier(item.identifier); }; card.append(action); return card;
-  }
-  #articleCard(item: ArticleResult): HTMLElement {
-    const card = this.#card(item.title, [item.year, item.doi ? `DOI ${item.doi}` : item.pmid ? `PMID ${item.pmid}` : undefined].filter(Boolean).join(' · '), 'Publication');
-    card.dataset.kind = 'article'; card.dataset.id = item.id;
-    const action = button('Find associated structures', { className: 'android-result-action' });
-    action.onclick = () => { if (this.#response) this.#previousResponses.push({ response: this.#response, context: this.#context }); void this.#runSearch(item.title, signal => structuresForArticle(item, { signal, limit: 20 }), { kind: 'article', title: item.title }); };
-    if (this.#context?.kind !== 'article') card.append(action); return card;
   }
   #renderRecent(): void {
     this.#recent.replaceChildren(); const values = recentStructures();

@@ -61,6 +61,148 @@ function otherwise(url: URL): Response {
   throw new Error('Unexpected API: ' + url.href);
 }
 
+describe('UniProt-only protein selection', () => {
+  it('uses only UniProt for names and exact accessions, leaving structure lookup to selection', async () => {
+    for (const query of ['hemoglobin', 'P69905', 'UniProt: P69905']) {
+      const fetcher = mockApi(url => {
+        expect(url.hostname).toBe('rest.uniprot.org');
+        return url.pathname.endsWith('.json') ? json(protein()) : json({ results: [protein()] });
+      });
+      const result = await createSearchClient(fetcher).searchProteins(query);
+      expect(fetcher).toHaveBeenCalledOnce();
+      expect(result.proteins[0]?.accession).toBe('P69905');
+      expect(result.articles).toEqual([]);
+      expect(result.structures).toEqual([]);
+      expect(result.state).toBe('complete');
+    }
+  });
+
+  it('paginates through an opaque cursor and reports the total while retaining the organism filter', async () => {
+    const fetcher = mockApi(url => {
+      expect(url.searchParams.get('query')).toContain('organism_id:9606');
+      expect(url.searchParams.get('size')).toBe('25');
+      if (url.searchParams.get('cursor') === 'page2-token') return json({ results: [protein('P0A6F5')] });
+      return new Response(JSON.stringify({ results: [protein()] }), { headers: {
+        'Content-Type': 'application/json', 'X-Total-Results': '26',
+        Link: '<https://rest.uniprot.org/uniprotkb/search?cursor=page2-token>; rel="next"',
+      } });
+    });
+    const client = createSearchClient(fetcher);
+    const first = await client.searchProteins('hemoglobin', { organism: '9606', limit: 999 });
+    expect(first.nextCursor).toBe('page2-token');
+    expect(first.totalProteins).toBe(26);
+    expect(first.hasMore).toBe(true);
+    const next = await client.searchProteins('hemoglobin', { organism: '9606', limit: 999, cursor: first.nextCursor! });
+    expect(next.proteins[0]?.accession).toBe('P0A6F5');
+    expect(next.nextCursor).toBeUndefined();
+    expect(next.hasMore).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not invent more results just because the page is full', async () => {
+    const result = await createSearchClient(mockApi(() => json({ results: [protein()] })))
+      .searchProteins('hemoglobin', { limit: 1 });
+    expect(result.proteins).toHaveLength(1);
+    expect(result.hasMore).toBe(false);
+    expect(result.nextCursor).toBeUndefined();
+  });
+
+  it('does not offer an endless next-page loop when the server repeats its cursor', async () => {
+    const result = await createSearchClient(mockApi(() => new Response(JSON.stringify({ results: [protein()] }), {
+      headers: { Link: '<https://rest.uniprot.org/uniprotkb/search?cursor=same>; rel="next"' },
+    }))).searchProteins('hemoglobin', { cursor: 'same' });
+    expect(result.proteins).toHaveLength(1);
+    expect(result.hasMore).toBe(false);
+    expect(result.nextCursor).toBeUndefined();
+    expect(result.issues[0]?.message).toContain('did not advance');
+  });
+
+  it('accepts a next relation among other links but ignores untrusted or unrelated next URLs', async () => {
+    for (const target of [
+      'https://example.test/uniprotkb/search?cursor=bad',
+      'http://rest.uniprot.org/uniprotkb/search?cursor=bad',
+      'https://rest.uniprot.org/other?cursor=bad',
+      'https://user@rest.uniprot.org/uniprotkb/search?cursor=bad',
+    ]) {
+      const result = await createSearchClient(mockApi(() => new Response(JSON.stringify({ results: [protein()] }), {
+        headers: { Link: `<${target}>; rel="next"` },
+      }))).searchProteins('hemoglobin');
+      expect(result.nextCursor).toBeUndefined();
+      expect(result.hasMore).toBe(false);
+    }
+    const result = await createSearchClient(mockApi(() => new Response(JSON.stringify({ results: [protein()] }), {
+      headers: { Link: '<https://rest.uniprot.org/uniprotkb/search?cursor=prev>; rel="prev", <https://rest.uniprot.org/uniprotkb/search?cursor=next>; type="application/json"; rel="next"' },
+    }))).searchProteins('hemoglobin');
+    expect(result.nextCursor).toBe('next');
+  });
+
+  it('does not disguise service failures or a different exact accession as empty success', async () => {
+    for (const response of [json({}, 429), json({ unexpected: [] }), json(protein('P0A6F5'))]) {
+      const fetcher = mockApi(() => response);
+      const result = await createSearchClient(fetcher).searchProteins('P69905');
+      expect(result.state).toBe('unavailable');
+      expect(result.proteins).toEqual([]);
+      expect(result.issues[0]?.source).toBe('uniprot');
+      expect(fetcher).toHaveBeenCalledOnce();
+    }
+    const absent = await createSearchClient(mockApi(() => json({}, 404))).searchProteins('P69905');
+    expect(absent.state).toBe('complete');
+    expect(absent.proteins).toEqual([]);
+  });
+
+  it('avoids calls for invalid queries or cursors and preserves caller cancellation', async () => {
+    const fetcher = mockApi(otherwise), client = createSearchClient(fetcher);
+    for (const query of ['', 'x'.repeat(401)]) {
+      expect((await client.searchProteins(query)).issues[0]?.source).toBe('input');
+    }
+    for (const cursor of ['', 'x'.repeat(2049), 'bad token']) {
+      expect((await client.searchProteins('hemoglobin', { cursor })).issues[0]?.source).toBe('input');
+    }
+    const controller = new AbortController(); controller.abort();
+    await expect(client.searchProteins('hemoglobin', { signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('propagates in-flight cancellation without caching a failure', async () => {
+    const controller = new AbortController();
+    const fetcher = mockApi((_url, init) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')), { once: true });
+    }));
+    const pending = createSearchClient(fetcher).searchProteins('hemoglobin', { signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('reuses successful pages for five minutes without exposing mutable cached records', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetcher = mockApi(() => json({ results: [protein()] })), client = createSearchClient(fetcher);
+      const first = await client.searchProteins('hemoglobin', { organism: '9606' });
+      first.proteins[0]!.title = 'mutated by caller'; first.proteins.length = 0;
+      const second = await client.searchProteins('hemoglobin', { organism: '9606' });
+      expect(second.proteins[0]?.title).toBe('Hemoglobin subunit alpha');
+      second.proteins[0]!.organism.name = 'mutated cached hit';
+      expect((await client.searchProteins('hemoglobin', { organism: '9606' })).proteins[0]?.organism.name).toBe('Homo sapiens');
+      expect(fetcher).toHaveBeenCalledOnce();
+      await client.searchProteins('hemoglobin', { organism: '83333' });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(300_001);
+      await client.searchProteins('hemoglobin', { organism: '9606' });
+      expect(fetcher).toHaveBeenCalledTimes(3);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not cache errors and bounds the successful-page cache', async () => {
+    const fetcher = mockApi(() => json({ results: [protein()] })), client = createSearchClient(fetcher);
+    for (let i = 0; i < 31; i++) await client.searchProteins(`gene-${i}`);
+    await client.searchProteins('gene-0');
+    expect(fetcher).toHaveBeenCalledTimes(32);
+    const failedFetcher = mockApi(() => json({}, 503)), failed = createSearchClient(failedFetcher);
+    await failed.searchProteins('hemoglobin'); await failed.searchProteins('hemoglobin');
+    expect(failedFetcher).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('public search identifiers and scientific associations', () => {
   it('searches a gene with an explicit organism and preserves its species without selecting a homolog', async () => {
     const fetcher = mockApi(url => url.hostname === 'rest.uniprot.org'

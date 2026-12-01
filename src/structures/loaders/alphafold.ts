@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { LoadedStructureData } from '../types';
+import { AlphaFoldIdentifier, UniProtIdentifier } from '../identifiers';
 import { StructureLoadError, toStructureLoadError } from './errors';
 import { fetchFirstAvailable } from './fetchStructure';
 
@@ -13,10 +14,13 @@ interface AlphaFoldPrediction {
   uniprotAccession?: unknown;
 }
 
-function uniprotFromInput(input: string): string {
-  const normalized = input.trim().toUpperCase();
-  const match = /^AF-([A-Z0-9]{6,10})-F\d+$/.exec(normalized);
-  return match?.[1] ?? normalized;
+function predictionIdentifier(prediction: AlphaFoldPrediction): AlphaFoldIdentifier | null {
+  const entry = typeof prediction.entryId === 'string'
+    ? AlphaFoldIdentifier.parse(prediction.entryId) : null;
+  const model = typeof prediction.modelEntityId === 'string'
+    ? AlphaFoldIdentifier.parse(prediction.modelEntityId) : null;
+  if (entry && model && entry.canonicalValue !== model.canonicalValue) return null;
+  return entry ?? model;
 }
 
 function trustedDownloadUrl(value: unknown): string | undefined {
@@ -44,8 +48,13 @@ export async function loadAlphaFoldStructure(
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
 ): Promise<LoadedStructureData> {
-  const uniprotId = uniprotFromInput(input);
   throwIfAborted(signal);
+  const requestedModel = AlphaFoldIdentifier.parse(input);
+  const accession = requestedModel?.accession ?? UniProtIdentifier.parse(input);
+  if (!accession) {
+    throw new StructureLoadError('invalid-file', 'Enter a valid UniProt or AlphaFold identifier');
+  }
+  const uniprotId = accession.canonicalValue;
 
   let metadataResponse: Response;
   try {
@@ -85,20 +94,28 @@ export async function loadAlphaFoldStructure(
     throw new StructureLoadError('not-found', 'AlphaFold prediction not found');
   }
 
-  const requestedEntry = input.trim().toUpperCase();
   const predictions = payload.filter(
     (item): item is AlphaFoldPrediction =>
       typeof item === 'object' && item !== null,
-  );
-  const prediction =
-    predictions.find((item) => {
-      const id = item.entryId ?? item.modelEntityId;
-      return typeof id === 'string' && id.toUpperCase() === requestedEntry;
-    }) ?? predictions[0];
-
-  if (prediction === undefined) {
-    throw new StructureLoadError('invalid-file', 'AlphaFold returned invalid metadata');
+  ).flatMap(prediction => {
+    const identifier = predictionIdentifier(prediction);
+    if (!identifier || identifier.accession.canonicalValue !== uniprotId) return [];
+    if (prediction.uniprotAccession !== undefined && (
+      typeof prediction.uniprotAccession !== 'string'
+      || UniProtIdentifier.parse(prediction.uniprotAccession)?.canonicalValue !== uniprotId
+    )) return [];
+    return [{ prediction, identifier }];
+  });
+  if (!predictions.length) {
+    throw new StructureLoadError('invalid-file', 'AlphaFold returned no model linked to the requested accession');
   }
+  const selected = requestedModel
+    ? predictions.find(({ identifier }) => identifier.canonicalValue === requestedModel.canonicalValue)
+    : predictions[0];
+  if (!selected) {
+    throw new StructureLoadError('not-found', 'The requested AlphaFold model was not found');
+  }
+  const { prediction, identifier } = selected;
 
   const bcifUrl = trustedDownloadUrl(prediction.bcifUrl);
   const cifUrl = trustedDownloadUrl(prediction.cifUrl);
@@ -116,10 +133,7 @@ export async function loadAlphaFoldStructure(
   }
 
   const result = await fetchFirstAvailable(candidates, signal, fetcher);
-  const entryId =
-    typeof prediction.entryId === 'string'
-      ? prediction.entryId
-      : `AF-${uniprotId}-F1`;
+  const entryId = identifier.canonicalValue;
 
   return {
     data: result.data,

@@ -1,16 +1,24 @@
 # ProtPeek Android prototype
 
-Android application ID: `com.protpeek.app`. Version: **0.1.0**, version code **1**.
+Android application ID: `com.protpeek.app`. Source version: **0.1.1**, version code **2**.
 The minimum Android API is 26; a modern Android System WebView with working
 WebGL is required. Compile/target API: 36.
 
 ## Features
 
-- Search genes/proteins with an organism filter, PDB/UniProt/AlphaFold IDs,
-  article titles, DOI and PMID through UniProt, RCSB, AlphaFold DB and Europe PMC.
+- Search UniProt by gene/protein name or accession with an optional organism
+  filter. Compact candidates show the gene, protein, organism and accession.
+  Select an entry to retrieve its exact-associated experimental PDB structures
+  and AlphaFold DB models, in separate groups. No structure lookup is sent for
+  the other candidates and no publication search is sent from Android.
+- Browse additional UniProt pages with **Show more proteins**. Successful
+  UniProt pages and selected-entry structure responses are cached in memory for
+  five minutes with bounded entry counts. Structure lookup still retrieves a
+  bounded first page (20 records per source), explicitly marked if more exist.
 - Experimental PDB structures and predicted AlphaFold models are distinct.
-  Protein matches verify UniProt accessions; article matches verify primary
-  DOI/PMID associations. Partial provider failures are displayed explicitly.
+  Protein matches verify UniProt accessions; explicit AlphaFold model identifiers
+  never silently fall back to another fragment. Partial provider failures are
+  displayed explicitly.
 - Open local PDB, CIF/mmCIF, BCIF and GRO files through Android's document picker,
   Open with and Share actions.
 - Use the existing Mol* renderer, sequence/residue selection, cartoon/surface,
