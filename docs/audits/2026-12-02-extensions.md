@@ -84,3 +84,18 @@ background, ou un verrou partagé entre panneaux, permettrait de le corriger.
 - Aucun nouveau test d'installation natif Firefox/Chrome ou de GUI Zotero n'a
   été effectué. Les anciens résultats GUI Zotero restent propres aux versions
   documentées dans [`zotero/VALIDATION.md`](../../zotero/VALIDATION.md).
+
+## Publication vérifiée
+
+La [CI de publication](https://github.com/MOMISBACK/ProtPeek/actions/runs/46928970088)
+a terminé avec succès sur le commit
+`6705da0d809f5f72cf5ad0ec403ae12c2d4f411f` : validation, contrôle d'interface
+navigateur, vérification des paquets et publications navigateur/Zotero.
+
+Les paquets sont disponibles dans les releases
+[Browser 0.1.17](https://github.com/MOMISBACK/ProtPeek/releases/tag/browser-v0.1.17)
+et [Zotero 0.1.11](https://github.com/MOMISBACK/ProtPeek/releases/tag/zotero-v0.1.11).
+Les archives navigateur sont destinées à la distribution ou au chargement de
+développement ; leur publication GitHub ne met pas à jour automatiquement les
+versions déjà installées depuis les stores. Zotero conserve son installation
+manuelle par XPI.
