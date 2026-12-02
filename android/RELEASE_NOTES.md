@@ -1,3 +1,20 @@
+# ProtPeek Android 0.1.3 — theme contrast corrections
+
+- Fix inherited search text colors and follow the system dark theme when the
+  native bridge does not provide an explicit theme.
+- Remove Reviewed labels from protein candidates and the selected protein.
+- Remove middle-dot separators from viewer metadata and residue hover labels.
+- Remove the duplicate bottom padding beneath the collapsed Customize view row.
+
+# ProtPeek Android 0.1.2 — compact search design
+
+- Prominent local-file opening action before recent structures on the initial screen.
+- Compact UniProt input with a clear action and a collapsible organism filter.
+- Readable protein and structure cards without middle-dot separators.
+- Selected-protein query summary with Edit and Back to the cached candidate list.
+- All/PDB/AlphaFold filters use existing results without additional API requests.
+- Existing structure viewer, loading, customization and export controls retained.
+
 # ProtPeek Android 0.1.1 — simplified UniProt search
 
 - Compact UniProt-only candidate list with organism filtering and pagination.
