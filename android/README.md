@@ -1,6 +1,6 @@
 # ProtPeek Android prototype
 
-Android application ID: `com.protpeek.app`. Source version: **0.1.3**, version code **4**.
+Android application ID: `com.protpeek.app`. Source version: **0.1.4**, version code **5**.
 The minimum Android API is 26; a modern Android System WebView with working
 WebGL is required. Compile/target API: 36.
 
