@@ -12,7 +12,7 @@ import {
 } from '../../browser/sidePanelSession';
 import { ProtPeekApp } from '../../ui/ProtPeekApp';
 import { ReviewPrompt } from '../../ui/components/ReviewPrompt';
-import { CHROME_REVIEWS_URL, FIREFOX_REVIEWS_URL } from '../../ui/feedback';
+import { ANDROID_BETA_URL, CHROME_REVIEWS_URL, FIREFOX_REVIEWS_URL } from '../../ui/feedback';
 import { ReviewPromptSchedule } from '../../ui/reviewPrompt';
 import { logger } from '../../utils/logger';
 
@@ -30,7 +30,7 @@ const reviewPrompt = new ReviewPrompt(
   () => browser.tabs.create({ url: reviewUrl }),
 );
 const app = new ProtPeekApp(root, {
-  feedbackFormUrl: reviewUrl,
+  sharePageUrl: ANDROID_BETA_URL,
   notice: reviewPrompt.element,
   onStructureLoaded: () => reviewPrompt.recordSuccessfulUse(),
 });

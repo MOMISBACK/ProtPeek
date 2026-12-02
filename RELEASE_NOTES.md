@@ -1,3 +1,9 @@
+# Browser 0.1.17
+
+- Replace the footer action with **Join Android Beta**, linking to the public ProtPeek Google Group.
+- Stop oversized structure downloads while reading the response body, including servers without a reliable Content-Length.
+- Preserve case-sensitive chain IDs in residue selections so `A` and `a` remain distinct.
+
 # Browser 0.1.16
 
 - Replace the separate footer links with one Share & feedback link to the current browser’s extension listing.

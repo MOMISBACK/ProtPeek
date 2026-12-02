@@ -183,7 +183,8 @@ export function parseResidueSelection(input: string): ResidueSelectionTerm[] {
           `Invalid chain identifier: ${chain}`,
         );
       }
-      inheritedChain = chain.toUpperCase();
+      // Author chain identifiers are case-sensitive (A and a may coexist).
+      inheritedChain = chain;
     }
 
     terms.push(parseExpression(expression, inheritedChain, termIndex));

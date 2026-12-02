@@ -8,7 +8,7 @@ It is intended for quick inspection while reading, not as a replacement for PyMO
 
 [Browser release 0.1.16](https://github.com/MOMISBACK/ProtPeek/releases/tag/browser-v0.1.16) · [Chrome Web Store](https://chromewebstore.google.com/detail/protpeek/mjiidagjpbabdncmgpabcijgndnbemck) · [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/protpeek/) · [Zotero download](https://github.com/MOMISBACK/ProtPeek/releases/download/zotero-v0.1.10/protpeek-zotero-0.1.10.xpi) · [Android APK](https://github.com/MOMISBACK/ProtPeek/releases/download/android-v0.1.0/ProtPeek-Android-0.1.0.apk) · [Signed AAB](https://github.com/MOMISBACK/ProtPeek/releases/download/android-v0.1.0/ProtPeek-Android-0.1.0.aab) · [Privacy](./PRIVACY.md)
 
-The Zotero plugin is an installable prototype (0.1.10), with the shared blue interface and GroEL icon, top navigation, native rotation/expanded view, and native PNG/mmCIF Save As exports. It scans local PDF and HTML attachments and reuses the same Mol* viewer. See [installation and usage](./zotero/README.md), [release notes](./zotero/RELEASE_NOTES.md), and [validation limits](./zotero/VALIDATION.md).
+The Zotero plugin is an installable prototype (0.1.11), with the shared blue interface and GroEL icon, top navigation, native rotation/expanded view, and native PNG/mmCIF Save As exports. It scans local PDF and HTML attachments and reuses the same Mol* viewer. See [installation and usage](./zotero/README.md), [release notes](./zotero/RELEASE_NOTES.md), and [validation limits](./zotero/VALIDATION.md).
 
 The Android prototype (0.1.0) has a central search for genes, proteins, UniProt/PDB/AlphaFold identifiers, article titles, DOI and PMID. It separates experimental structures from predicted models and checks exact protein/publication associations. Local structure files, touch controls, customization and native PNG/mmCIF save/share are supported. Recent items contain remote identifiers and metadata, not an offline copy of every structure. See the [Android build, signing and limitations](./android/README.md).
 
@@ -24,6 +24,7 @@ The Android prototype (0.1.0) has a central search for genes, proteins, UniProt/
 - Supports residue selection, focus/isolation, chain visibility, and surface rendering.
 - Offers a white or black structure background, saved locally independently of the interface theme.
 - Exports the visible structure as PDBx/mmCIF and the current view as PNG.
+- **Join Android Beta** opens the [ProtPeek Google Group](https://groups.google.com/g/protpeek-android-app) from the Chrome, Firefox and Zotero footer.
 - No account, analytics, ads, telemetry, or ProtPeek-operated backend.
 
 Article scanning and local-file processing happen on the device. Structure downloads contact RCSB PDB or AlphaFold DB only when you explicitly open a remote structure. Zotero may also check GitHub-hosted plugin-update metadata; these checks do not include document content.

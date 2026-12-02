@@ -1,6 +1,6 @@
 # ProtPeek privacy policy
 
-Last updated: 21 November 2026
+Last updated: 2 December 2026
 
 ProtPeek does not operate a backend and does not include analytics, advertising, telemetry, user accounts, or profiling.
 
@@ -68,6 +68,14 @@ ProtPeek requests only the permissions needed for its browser integration:
 The extension's content security policy restricts its structure-data connections to the official RCSB PDB and AlphaFold hosts.
 
 Firefox describes user-entered or selected structure identifiers under its `searchTerms` data category because those identifiers can be sent to the selected structure provider. ProtPeek does not use them for analytics or profiling.
+
+## External community link
+
+The optional **Join Android Beta** link opens the ProtPeek Google Group in your
+browser. ProtPeek does not append article text, structure identifiers or account
+details to this fixed link. Visiting the group and choosing to participate are
+handled by Google under its own policies and your Google account settings.
+The link does not cause a network request until you choose to open it.
 
 ## Data sharing and sale
 

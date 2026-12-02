@@ -3,7 +3,7 @@ import './nativeTimers';
 import '../entrypoints/sidepanel/style.css';
 import './style.css';
 import { ProtPeekApp } from '../ui/ProtPeekApp';
-import { ZOTERO_SHARE_PAGE_URL } from '../ui/feedback';
+import { ANDROID_BETA_URL } from '../ui/feedback';
 import { initializeZoteroBrowser } from './browserShim';
 import type { ZoteroPanelBridge } from './types';
 import { initializeZoteroSelectMenus } from './selectMenus';
@@ -18,7 +18,7 @@ if (bridge === undefined) {
 } else {
   const browser = initializeZoteroBrowser(bridge);
   const app = new ProtPeekApp(root, {
-    sharePageUrl: ZOTERO_SHARE_PAGE_URL,
+    sharePageUrl: ANDROID_BETA_URL,
     // Always use the host callback for external links in the privileged iframe.
     openSharePage: bridge.openSharePage ?? bridge.openFeedbackForm,
     ...(bridge.saveStructure === undefined ? {} : { saveStructure: bridge.saveStructure }),

@@ -50,13 +50,13 @@ describe('parseResidueSelection', () => {
   it('changes inherited chain when another prefix appears', () => {
     expect(parseResidueSelection('254,a:278,b:c281,282')).toEqual([
       { kind: 'residue', residue: { number: 254 } },
-      { kind: 'residue', chainId: 'A', residue: { number: 278 } },
+      { kind: 'residue', chainId: 'a', residue: { number: 278 } },
       {
         kind: 'residue',
-        chainId: 'B',
+        chainId: 'b',
         residue: { number: 281, residueCode: 'C' },
       },
-      { kind: 'residue', chainId: 'B', residue: { number: 282 } },
+      { kind: 'residue', chainId: 'b', residue: { number: 282 } },
     ]);
   });
 
@@ -75,18 +75,18 @@ describe('parseResidueSelection', () => {
     expect(parseResidueSelection('a:c254-w281')).toEqual([
       {
         kind: 'range',
-        chainId: 'A',
+        chainId: 'a',
         start: { number: 254, residueCode: 'C' },
         end: { number: 281, residueCode: 'W' },
       },
     ]);
   });
 
-  it('is case-insensitive and supports multi-character chain IDs', () => {
+  it('preserves multi-character chain IDs while normalizing amino-acid codes', () => {
     expect(parseResidueSelection('auth_1:c254')).toEqual([
       {
         kind: 'residue',
-        chainId: 'AUTH_1',
+        chainId: 'auth_1',
         residue: { number: 254, residueCode: 'C' },
       },
     ]);
@@ -96,18 +96,18 @@ describe('parseResidueSelection', () => {
     expect(parseResidueSelection(' a : -5--1 , 0 ')).toEqual([
       {
         kind: 'range',
-        chainId: 'A',
+        chainId: 'a',
         start: { number: -5 },
         end: { number: -1 },
       },
-      { kind: 'residue', chainId: 'A', residue: { number: 0 } },
+      { kind: 'residue', chainId: 'a', residue: { number: 0 } },
     ]);
   });
 
   it('parses PDB insertion-code suffixes without changing amino-acid prefixes', () => {
     expect(parseResidueSelection('a:11A,g12B')).toEqual([
-      { kind: 'residue', chainId: 'A', residue: { number: 11, insertionCode: 'A' } },
-      { kind: 'residue', chainId: 'A', residue: { number: 12, residueCode: 'G', insertionCode: 'B' } },
+      { kind: 'residue', chainId: 'a', residue: { number: 11, insertionCode: 'A' } },
+      { kind: 'residue', chainId: 'a', residue: { number: 12, residueCode: 'G', insertionCode: 'B' } },
     ]);
     expect(parseResidueSelection('A:11-11A')).toEqual([
       { kind: 'range', chainId: 'A', start: { number: 11 },

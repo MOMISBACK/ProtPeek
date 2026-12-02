@@ -3,6 +3,18 @@
 Historical native checks are version-specific; the most recent recorded
 native icon/feedback check is 0.1.9 (see RELEASE_NOTES.md).
 
+## Version 0.1.11 audit and Android beta link
+
+The shared footer is **Join Android Beta** and its fixed destination is
+`https://groups.google.com/g/protpeek-android-app`. The packaged viewer and
+privileged host callback are both checked for this destination. Zotero still
+opens it in the external browser, without article or structure parameters.
+
+Regression tests cover missing preferred PDFs with a usable local attachment,
+case-sensitive author chain IDs, and bounded network response bodies.
+Current validation is automated; no fresh native Zotero GUI test was run.
+Historical GUI results below apply only to their recorded versions.
+
 ## Version 0.1.10 browser-interface alignment
 
 The XPI is built from the shared browser 0.1.16 UI and molecular viewer. It

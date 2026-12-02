@@ -29,10 +29,62 @@ function rejectOversizedResponse(response: Response): void {
   if (declaredLength === null || declaredLength === undefined) return;
   const bytes = Number(declaredLength);
   if (Number.isFinite(bytes) && bytes > MAX_REMOTE_FILE_BYTES) {
+    discardResponse(response);
     throw new StructureLoadError(
       'file-too-large',
       'This structure is too large to open safely',
     );
+  }
+}
+
+/** Release failed candidates without waiting for their unused bodies. */
+function discardResponse(response: Response): void {
+  try { void response.body?.cancel().catch(() => undefined); }
+  catch { /* Best effort; preserve the original load error. */ }
+}
+
+async function readBoundedBody(
+  response: Response,
+  isBinary: boolean,
+  signal: AbortSignal,
+): Promise<string | Uint8Array<ArrayBuffer>> {
+  if (response.body === null) return isBinary ? new Uint8Array(0) : '';
+  const reader = response.body.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let length = 0;
+  let complete = false;
+  let cancelled = false;
+  const cancel = (): void => {
+    if (cancelled) return;
+    cancelled = true;
+    void reader.cancel().catch(() => undefined);
+  };
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    while (true) {
+      throwIfAborted(signal);
+      const { done, value } = await reader.read();
+      throwIfAborted(signal);
+      if (done) { complete = true; break; }
+      length += value.byteLength;
+      if (length > MAX_REMOTE_FILE_BYTES) {
+        throw new StructureLoadError('file-too-large', 'This structure is too large to open safely');
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(length);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    // Response.text() uses UTF-8 too; decoding after joining preserves code points
+    // split between network chunks, including a split leading UTF-8 BOM.
+    return isBinary ? bytes : new TextDecoder().decode(bytes);
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    if (!complete) cancel();
+    reader.releaseLock();
   }
 }
 
@@ -69,15 +121,14 @@ export async function fetchFirstAvailable(
       throwIfAborted(signal);
       lastStatus = response.status;
       if (!response.ok) {
+        discardResponse(response);
         lastError = undefined;
         continue;
       }
 
       rejectOversizedResponse(response);
 
-      const data = candidate.isBinary
-        ? new Uint8Array(await response.arrayBuffer())
-        : await response.text();
+      const data = await readBoundedBody(response, candidate.isBinary, signal);
       throwIfAborted(signal);
 
       rejectOversizedData(data);

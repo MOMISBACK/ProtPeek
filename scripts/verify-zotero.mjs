@@ -29,9 +29,12 @@ const viewerScript = [...html.matchAll(/<script[^>]+src="(\.\/assets\/[^"#]+\.js
   .map(match => join(output, 'app', match[1]));
 assert.ok(viewerScript.length > 0, 'Bundled Zotero viewer entry point missing');
 const viewerCode = (await Promise.all(viewerScript.map(path => readFile(path, 'utf8')))).join('\n');
-for (const control of ['top-nav', 'structure-tab', 'structure-count', 'auto-rotate-button', 'expand-button', 'reset-view-button', 'Share & feedback']) {
+for (const control of ['top-nav', 'structure-tab', 'structure-count', 'auto-rotate-button', 'expand-button', 'reset-view-button', 'Join Android Beta']) {
   assert.ok(viewerCode.includes(control), `Missing shared browser UI control: ${control}`);
 }
+assert.ok(viewerCode.includes('https://groups.google.com/g/protpeek-android-app'), 'Android beta destination missing from Zotero viewer');
+assert.ok(bootstrap.includes('https://groups.google.com/g/protpeek-android-app'), 'Native Zotero beta destination differs');
+assert.ok(!viewerCode.includes('Share & feedback'), 'Obsolete footer label in Zotero package');
 assert.ok(viewerCode.includes('saveStructure') && viewerCode.includes('saveImage'), 'Native export callbacks missing from Zotero viewer');
 assert.ok(bootstrap.includes('chrome://zotero/content/modules/filePicker.mjs'), 'Native Zotero Save As wrapper missing');
 assert.ok(bootstrap.includes('IOUtils.write'), 'Native Zotero file writer missing');

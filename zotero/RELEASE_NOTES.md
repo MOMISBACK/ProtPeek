@@ -1,3 +1,12 @@
+# ProtPeek for Zotero 0.1.11
+
+- Replace the footer action with **Join Android Beta** and open the ProtPeek Google Group through Zotero's external-browser callback.
+- Prefer an available local attachment when a paper's preferred PDF has not been downloaded. Explicitly selected attachments retain their existing download message.
+- Apply the shared bounded-download and case-sensitive chain-selection fixes.
+
+Install `protpeek-zotero-0.1.11.xpi` through **Tools → Plugins → Install Plugin From File…**, then reopen the ProtPeek window.
+This release is covered by automated bridge, scan, selection and package checks. A fresh native Zotero GUI test has not been performed.
+
 # ProtPeek for Zotero 0.1.10
 
 - Bring the Zotero viewer up to the browser 0.1.16 interface: the blue light/dark

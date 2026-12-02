@@ -571,18 +571,16 @@ async function checkExtension(client, origin, target) {
     };
   })()`);
   assert.ok(feedbackLink, 'The extension should have a feedback link in its footer');
-  const expectedExtensionUrl = target.startsWith('firefox')
-    ? 'https://addons.mozilla.org/firefox/addon/protpeek/'
-    : 'https://chromewebstore.google.com/detail/protpeek-%E2%80%93-protein-struct/mjiidagjpbabdncmgpabcijgndnbemck';
+  const expectedBetaUrl = 'https://groups.google.com/g/protpeek-android-app';
   assert.deepEqual(feedbackLink, {
-    text: 'Share & feedback',
+    text: 'Join Android Beta',
     childElements: 0,
-    href: expectedExtensionUrl,
+    href: expectedBetaUrl,
     target: '_blank',
     rel: 'noopener noreferrer',
     visible: true,
     footerLinks: 1,
-  }, 'The footer should show one plain-text Share & feedback link to the extension listing');
+  }, 'The footer should show one plain-text Join Android Beta link to the Google Group');
   report.checks.push({ name: `${target}-feedback-link-configuration` });
   await checkNavigationAndFooter(client, `${target}-initial`);
   await checkStructureCount(client, target);

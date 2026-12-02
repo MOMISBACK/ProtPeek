@@ -19,11 +19,22 @@ export async function resolveArticleAttachment(
   if (isSupportedAttachment(item)) return item;
   if (item.isRegularItem()) {
     const best = await item.getBestAttachment();
-    if (best && isSupportedAttachment(best)) return best;
-    for (const attachmentId of item.getAttachments()) {
-      const attachment = await host.Items.getAsync(attachmentId);
-      if (attachment && isSupportedAttachment(attachment)) return attachment;
+    let unavailable: ZoteroItem | undefined;
+    if (best && isSupportedAttachment(best)) {
+      if (await best.getFilePathAsync()) return best;
+      unavailable = best;
     }
+    for (const attachmentId of item.getAttachments()) {
+      if (best && attachmentId === best.id) continue;
+      const attachment = await host.Items.getAsync(attachmentId);
+      if (attachment && isSupportedAttachment(attachment)) {
+        if (await attachment.getFilePathAsync()) return attachment;
+        unavailable ??= attachment;
+      }
+    }
+    // Keep the preferred missing attachment so scanning retains its existing
+    // actionable download message when no supported local file is available.
+    if (unavailable !== undefined) return unavailable;
   }
   throw new Error('Select a paper with a PDF or an HTML attachment in Zotero.');
 }

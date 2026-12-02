@@ -3,7 +3,7 @@ import readerToolbarIcon from '../../public/icon-toolbar-16.png?inline';
 import readerToolbarIconHighDpi from '../../public/icon-toolbar-32.png?inline';
 import { identifierFromContextMenuSelection } from '../extension/contextMenuSelection';
 import { parseStructureIdentifier } from '../structures/identifiers';
-import { ZOTERO_SHARE_PAGE_URL } from '../ui/feedback';
+import { ANDROID_BETA_URL } from '../ui/feedback';
 import { resolveArticleAttachment, scanZoteroArticle, isSupportedAttachment } from './article';
 import { createZoteroExportActions } from './nativeExport';
 import type { ZoteroFilePicker } from './nativeExport';
@@ -123,9 +123,9 @@ async function open(itemId?: number, identifier?: string): Promise<Window | unde
       ? Promise.resolve({ tabId, title, error, structures: [] })
       : scanZoteroArticle(Zotero, attachment),
     // Retain the legacy callback name for older viewer bridges; both actions
-    // now open the Zotero project page, never a browser-extension review page.
-    openFeedbackForm: () => Zotero.launchURL(ZOTERO_SHARE_PAGE_URL),
-    openSharePage: () => Zotero.launchURL(ZOTERO_SHARE_PAGE_URL),
+    // now open the Android beta group through Zotero's external browser.
+    openFeedbackForm: () => Zotero.launchURL(ANDROID_BETA_URL),
+    openSharePage: () => Zotero.launchURL(ANDROID_BETA_URL),
     ...createZoteroBackgroundPreference(Zotero.Prefs),
     ...exportActions,
   };

@@ -72,6 +72,40 @@ describe('Zotero article integration', () => {
     expect(await resolveArticleAttachment(host([parent, epub, pdf]), 10)).toBe(pdf);
   });
 
+  it('scans a local HTML attachment when the preferred PDF has not been downloaded', async () => {
+    const missingPath = vi.fn(async () => false as const);
+    const pdf = attachment({ getFilePathAsync: missingPath });
+    const html = attachment({ id: 12, attachmentContentType: 'text/html' });
+    const parent = attachment({ id: 10, isAttachment: () => false, isRegularItem: () => true, getBestAttachment: () => Promise.resolve(pdf), getAttachments: () => [11, 12] });
+    const api = host([parent, pdf, html]);
+    const selected = await resolveArticleAttachment(api, 10);
+    expect(selected).toBe(html);
+    expect(missingPath).toHaveBeenCalledOnce();
+    expect(api.PDFWorker.getFullText).not.toHaveBeenCalled();
+    const result = await scanZoteroArticle(api, selected);
+    expect(result.error).toBeUndefined();
+    expect(result.structures[0]?.id).toBe('9xyz');
+    expect(api.PDFWorker.getFullText).not.toHaveBeenCalled();
+  });
+
+  it('retains the preferred attachment and download message when all supported files are missing', async () => {
+    const pdf = attachment({ getFilePathAsync: () => Promise.resolve(false) });
+    const html = attachment({ id: 12, attachmentContentType: 'text/html', getFilePathAsync: () => Promise.resolve(false) });
+    const parent = attachment({ id: 10, isAttachment: () => false, isRegularItem: () => true, getBestAttachment: () => Promise.resolve(pdf), getAttachments: () => [11, 12] });
+    const api = host([parent, pdf, html]);
+    const selected = await resolveArticleAttachment(api, 10);
+    expect(selected).toBe(pdf);
+    expect((await scanZoteroArticle(api, selected)).error).toContain('Download it in Zotero first');
+  });
+
+  it('keeps an explicitly selected attachment instead of switching to its parent alternatives', async () => {
+    const missingPath = vi.fn(async () => false as const);
+    const pdf = attachment({ getFilePathAsync: missingPath });
+    const api = host([pdf]);
+    expect(await resolveArticleAttachment(api, 11)).toBe(pdf);
+    expect(missingPath).not.toHaveBeenCalled();
+  });
+
   it('handles deleted items and unsupported selections with an actionable error', async () => {
     await expect(resolveArticleAttachment(host([]), 99)).rejects.toThrow('no longer available');
     const epub = attachment({ attachmentContentType: 'application/epub+zip' });

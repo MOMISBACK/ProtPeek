@@ -38,7 +38,7 @@ vi.mock('../../src/structures/loaders/rcsb', () => ({
 }));
 
 import { ProtPeekApp } from '../../src/ui/ProtPeekApp';
-import { CHROME_EXTENSION_URL, CHROME_REVIEWS_URL, FIREFOX_EXTENSION_URL, FIREFOX_REVIEWS_URL } from '../../src/ui/feedback';
+import { ANDROID_BETA_URL } from '../../src/ui/feedback';
 
 const scan: ScanPayload = {
   tabId: 11,
@@ -134,18 +134,18 @@ describe('ProtPeekApp navigation and viewer controls', () => {
     if (loadStructure) mocks.sessionGet.mockResolvedValue({
       'protpeek.scan.1': scan, 'protpeek.load.1': { identifier: '1CRN' },
     });
-    app = new ProtPeekApp(root, { feedbackFormUrl: CHROME_REVIEWS_URL, ...options });
+    app = new ProtPeekApp(root, options);
     await app.initialize();
     await flushActions();
   }
 
-  it('keeps Article/Open/Structure in the header, feedback in the footer, and avoids stale article counts', async () => {
+  it('keeps Article/Open/Structure in the header, Android beta in the footer, and avoids stale article counts', async () => {
     await mount();
     const tabs = [...root.querySelectorAll('.topbar [role="tab"]')];
     expect(tabs.map(tab => tab.id)).toEqual(['page-tab', 'open-tab', 'structure-tab']);
     const feedback = required<HTMLAnchorElement>(root, '.app-footer .feedback-link');
-    expect(feedback.textContent).toBe('Share & feedback');
-    expect(feedback.href).toBe(CHROME_EXTENSION_URL);
+    expect(feedback.textContent).toBe('Join Android Beta');
+    expect(feedback.href).toBe(ANDROID_BETA_URL);
     expect(root.querySelectorAll('.app-footer a')).toHaveLength(1);
     expect(root.querySelector('.share-link')).toBeNull();
     expect(required<HTMLButtonElement>(root, '#structure-tab').disabled).toBe(true);
@@ -165,29 +165,28 @@ describe('ProtPeekApp navigation and viewer controls', () => {
     expect(badge.textContent).toBe('1');
   });
 
-  it('uses a single Share & feedback link to the Firefox listing, not its reviews', async () => {
-    await mount(false, { feedbackFormUrl: FIREFOX_REVIEWS_URL });
+  it('uses a single public Android beta link when a host configures its footer', async () => {
+    await mount(false, { sharePageUrl: ANDROID_BETA_URL });
     const feedback = required<HTMLAnchorElement>(root, '.feedback-link');
-    expect(feedback.textContent).toBe('Share & feedback');
-    expect(feedback.href).toBe(FIREFOX_EXTENSION_URL);
+    expect(feedback.textContent).toBe('Join Android Beta');
+    expect(feedback.href).toBe(ANDROID_BETA_URL);
     expect(root.querySelectorAll('.app-footer a')).toHaveLength(1);
     expect(feedback.childElementCount).toBe(0);
     expect(feedback.target).toBe('_blank');
     expect(feedback.rel).toBe('noopener noreferrer');
   });
 
-  it('opens the native-host listing through Share without invoking the obsolete reviews callback', async () => {
-    const feedback = vi.fn(), share = vi.fn();
+  it('opens the Android beta group through the native host callback', async () => {
+    const share = vi.fn();
     await mount(false, {
-      sharePageUrl: 'https://github.com/MOMISBACK/ProtPeek',
-      openSharePage: share, openFeedbackForm: feedback,
+      sharePageUrl: ANDROID_BETA_URL,
+      openSharePage: share,
     });
     const link = required<HTMLAnchorElement>(root, '.feedback-link');
-    expect(link.href).toBe('https://github.com/MOMISBACK/ProtPeek');
+    expect(link.href).toBe(ANDROID_BETA_URL);
     expect(root.querySelectorAll('.app-footer a')).toHaveLength(1);
     link.click();
     expect(share).toHaveBeenCalledOnce();
-    expect(feedback).not.toHaveBeenCalled();
   });
 
   it('keeps Reset view accessible as an icon and preserves its camera action', async () => {

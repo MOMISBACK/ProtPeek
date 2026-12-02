@@ -34,15 +34,13 @@ import type {
 import { button, element, setHidden } from './components/dom';
 import { StructurePanel } from './components/StructurePanel';
 import { pageScanPresentation } from './pageScanPresentation';
-import { extensionPageForReviews } from './feedback';
+import { ANDROID_BETA_URL } from './feedback';
 import { ViewerBackgroundPreference } from './viewerBackgroundPreference';
 
 type Loader = (signal: AbortSignal) => Promise<LoadedStructureData>;
 type PanelSection = 'open' | 'page';
 
 interface ProtPeekAppOptions {
-  feedbackFormUrl?: string;
-  openFeedbackForm?: () => void;
   sharePageUrl?: string;
   openSharePage?: () => void;
   saveStructure?: (exported: StructureExport) => Promise<void>;
@@ -203,10 +201,9 @@ export class ProtPeekApp {
   constructor(root: HTMLElement, options: ProtPeekAppOptions = {}) {
     this.#root = root;
     this.#options = options;
-    const sharePageUrl = options.sharePageUrl ?? (options.feedbackFormUrl === undefined
-      ? undefined : extensionPageForReviews(options.feedbackFormUrl));
+    const sharePageUrl = options.sharePageUrl ?? ANDROID_BETA_URL;
     if (sharePageUrl !== undefined) {
-      this.#feedbackLink = element('a', { className: 'feedback-link', text: 'Share & feedback' });
+      this.#feedbackLink = element('a', { className: 'feedback-link', text: 'Join Android Beta' });
       this.#feedbackLink.href = sharePageUrl;
       this.#feedbackLink.target = '_blank';
       this.#feedbackLink.rel = 'noopener noreferrer';

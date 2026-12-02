@@ -23,6 +23,26 @@ const chains: ChainInfo[] = [
 ];
 
 describe('resolveResidueSelection', () => {
+  const lowercaseChain: ChainInfo = {
+    ...chains[0]!, authId: 'a', labelId: 'a',
+    residues: chains[0]!.residues.map(residue => ({ ...residue, chainId: 'a' })),
+  };
+
+  it('keeps lowercase and uppercase chains distinct when both are present', () => {
+    const mixed = [chains[0]!, lowercaseChain];
+    expect(resolveResidueSelection(parseResidueSelection('a:c10'), mixed))
+      .toEqual([{ chainId: 'a', number: 10 }]);
+    expect(resolveResidueSelection(parseResidueSelection('A:C10'), mixed))
+      .toEqual([{ chainId: 'A', number: 10 }]);
+  });
+
+  it('resolves a lowercase-only chain without silently substituting uppercase', () => {
+    expect(resolveResidueSelection(parseResidueSelection('a:10,11A'), [lowercaseChain]))
+      .toEqual([{ chainId: 'a', number: 10 }, { chainId: 'a', number: 11, insertionCode: 'A' }]);
+    expect(() => resolveResidueSelection(parseResidueSelection('A:10'), [lowercaseChain]))
+      .toThrow('Chain A is not present');
+  });
+
   it('validates residue codes against observed author numbering', () => {
     expect(
       resolveResidueSelection(parseResidueSelection('C10'), chains),

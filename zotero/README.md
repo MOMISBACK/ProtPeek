@@ -1,10 +1,10 @@
 # ProtPeek for Zotero
 
-A desktop Zotero plugin built from the same identifier scanner, loaders, UI, and Mol* viewer as the ProtPeek browser extension. Current prototype: version 0.1.10.
+A desktop Zotero plugin built from the same identifier scanner, loaders, UI, and Mol* viewer as the ProtPeek browser extension. Current prototype: version 0.1.11.
 
 ## Installation
 
-1. Download [protpeek-zotero-0.1.10.xpi](https://github.com/MOMISBACK/ProtPeek/releases/download/zotero-v0.1.10/protpeek-zotero-0.1.10.xpi) from the [Zotero 0.1.10 release](https://github.com/MOMISBACK/ProtPeek/releases/tag/zotero-v0.1.10). In Firefox, **right-click → Save Link As…** to download the file rather than trying to install it as a Firefox extension. The download is already an `.xpi`; do not unzip it.
+1. Download [protpeek-zotero-0.1.11.xpi](https://github.com/MOMISBACK/ProtPeek/releases/download/zotero-v0.1.11/protpeek-zotero-0.1.11.xpi) from the [Zotero 0.1.11 release](https://github.com/MOMISBACK/ProtPeek/releases/tag/zotero-v0.1.11). In Firefox, **right-click → Save Link As…** to download the file rather than trying to install it as a Firefox extension. The download is already an `.xpi`; do not unzip it.
 2. In Zotero, open **Tools → Plugins**.
 3. Drag the `.xpi` into the Plugins window, or use **Install Plugin From File…** in its settings menu.
 4. Open a PDF and click **ProtPeek** in the reader toolbar. Alternatively, select a paper and use **Tools → ProtPeek — Protein structures** or the **ProtPeek** section of the item pane.
@@ -19,7 +19,7 @@ For development builds, each successful [CI run](https://github.com/MOMISBACK/Pr
 
 - **Article:** scan the selected paper's local PDF or HTML attachment for contextual PDB, UniProt, and AlphaFold identifiers. PDFs are scanned in full, including pages beyond Zotero's full-text index limit.
 - Click a detected identifier to download and display its structure. Selecting an exact identifier in the PDF also offers an **Open … in ProtPeek** action.
-- **Share & feedback**, at the bottom left of every tab, opens the [ProtPeek GitHub project](https://github.com/MOMISBACK/ProtPeek) in your system browser. The link does not include paper or structure data.
+- **Join Android Beta**, at the bottom left of every tab, opens the [ProtPeek Android beta group](https://groups.google.com/g/protpeek-android-app) in your system browser. The link does not include paper or structure data.
 - **Open:** enter a PDB, UniProt, or AlphaFold identifier, or load a local `.pdb`, `.cif`, `.mmcif`, `.bcif`, or `.gro` file.
 - Clicking a residue in the sequence populates **Residues**; Ctrl/Cmd-click toggles residues, Shift-click selects ranges, and the input stays synchronized with 3D picks. Typed selections apply only on **Select** or Enter.
 - **Structure:** return to the loaded model through the third top tab. The Article badge counts identifiers detected in the pinned document.
@@ -60,7 +60,7 @@ npm run build:zotero
 npm run verify:zotero
 ```
 
-Output: `release/protpeek-zotero-0.1.10.xpi`. The unpacked package is in `.output/zotero/`. No new npm dependencies were added.
+Output: `release/protpeek-zotero-0.1.11.xpi`. The unpacked package is in `.output/zotero/`. No new npm dependencies were added.
 
 The build aliases `wxt/browser` to a Zotero adapter for the shared UI. Session communication stays in memory; the background choice uses a narrow preference getter/setter. The viewer bridge exposes attachment scanning, this display preference, and callbacks to open the project page in the system browser. Lifecycle cleanup removes controls, unregisters reader hooks and the item-pane section, and closes viewer windows when disabled.
 
@@ -68,11 +68,11 @@ The Zotero entry point also provides a timer-based `setImmediate` implementation
 
 ## Publishing a Zotero release
 
-Update `zotero/manifest.json`, the download links, and [RELEASE_NOTES.md](./RELEASE_NOTES.md) for the new version, then merge the changes into `main`. Push a tag named `zotero-v<version>` at that commit. For version 0.1.10:
+Update `zotero/manifest.json`, the download links, and [RELEASE_NOTES.md](./RELEASE_NOTES.md) for the new version, then merge the changes into `main`. Push a tag named `zotero-v<version>` at that commit. For version 0.1.11:
 
 ```sh
-git tag zotero-v0.1.10
-git push origin zotero-v0.1.10
+git tag zotero-v0.1.11
+git push origin zotero-v0.1.11
 ```
 
 Alternatively, include `[release-zotero]` in the commit or merge message on `main`. CI then creates the matching release tag at that validated commit.

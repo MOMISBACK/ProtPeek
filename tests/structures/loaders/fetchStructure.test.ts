@@ -141,6 +141,7 @@ describe('fetchFirstAvailable', () => {
       headers: { 'content-length': String(512 * 1024 * 1024 + 1) },
     });
     const body = vi.spyOn(response, 'arrayBuffer');
+    const cancel = vi.spyOn(response.body!, 'cancel');
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
 
     await expect(
@@ -154,6 +155,55 @@ describe('fetchFirstAvailable', () => {
       name: 'StructureLoadError',
     });
     expect(body).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each([undefined, '1'])('bounds chunked bodies with Content-Length %s and cancels them', async (contentLength) => {
+    const cancel = vi.fn();
+    // Reusing an immutable 1 MiB chunk is valid for a stream producer. The
+    // cumulative body exceeds the real cap without allocating 513 distinct
+    // buffers or falsifying Uint8Array lengths.
+    const chunk = new Uint8Array(1024 * 1024);
+    let produced = 0;
+    const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
+      pull(controller) {
+        controller.enqueue(chunk);
+        if (++produced === 515) controller.close();
+      },
+      cancel,
+    });
+    const response = new Response(stream, {
+      headers: contentLength === undefined ? {} : { 'content-length': contentLength },
+    });
+    const readWholeBody = vi.spyOn(response, 'arrayBuffer');
+    await expect(fetchFirstAvailable([binaryCandidate], new AbortController().signal,
+      vi.fn<typeof fetch>().mockResolvedValue(response)))
+      .rejects.toMatchObject({ code: 'file-too-large' });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(readWholeBody).not.toHaveBeenCalled();
+    expect(produced).toBeLessThan(515);
+  });
+
+  it('decodes UTF-8 code points and a leading BOM split across response chunks', async () => {
+    const encoded = new TextEncoder().encode('\uFEFFdata_é\n# α😀');
+    const stream = new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) {
+        for (const byte of encoded) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      },
+    });
+    await expect(fetchFirstAvailable([textCandidate], new AbortController().signal,
+      vi.fn<typeof fetch>().mockResolvedValue(new Response(stream))))
+      .resolves.toMatchObject({ data: 'data_é\n# α😀' });
+  });
+
+  it('releases an unused HTTP-error response before falling back', async () => {
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream<Uint8Array<ArrayBuffer>>({ cancel }), { status: 503 });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(response).mockResolvedValueOnce(new Response('fallback'));
+    await expect(fetchFirstAvailable([binaryCandidate, textCandidate], new AbortController().signal, fetcher))
+      .resolves.toMatchObject({ data: 'fallback' });
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it('maps cancellation during fetch to an aborted load', async () => {
@@ -170,19 +220,16 @@ describe('fetchFirstAvailable', () => {
 
   it('honors cancellation that occurs while a response body is read', async () => {
     const controller = new AbortController();
-    const response = {
-      arrayBuffer: async () => {
-        controller.abort();
-        return Uint8Array.from([1]).buffer;
-      },
-      ok: true,
-      status: 200,
-    } as Response;
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream<Uint8Array<ArrayBuffer>>({ cancel }));
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
-
-    await expect(
-      fetchFirstAvailable([binaryCandidate], controller.signal, fetcher),
-    ).rejects.toMatchObject({ code: 'aborted', name: 'StructureLoadError' });
+    const pending = fetchFirstAvailable([binaryCandidate], controller.signal, fetcher);
+    const rejection = expect(pending).rejects.toMatchObject({ code: 'aborted', name: 'StructureLoadError' });
+    await Promise.resolve();
+    expect(response.body!.locked).toBe(true);
+    controller.abort();
+    await rejection;
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it('reports an empty candidate set as a network configuration failure', async () => {

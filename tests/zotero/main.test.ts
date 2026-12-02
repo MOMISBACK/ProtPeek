@@ -47,14 +47,14 @@ describe('Zotero viewer entry point', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it('keeps native exports and shared viewer controls, with GitHub Share & feedback', async () => {
+  it('keeps native exports and shared viewer controls, with the Android beta group link', async () => {
     await import('../../src/zotero/main');
     await vi.waitFor(() => expect(mocks.refresh).toHaveBeenCalledOnce());
     const options = mocks.createApp.mock.calls[0]?.[1] as {
       sharePageUrl: string; openSharePage: () => void;
       saveStructure: unknown; saveImage: unknown; feedbackFormUrl?: string;
     };
-    expect(options.sharePageUrl).toBe('https://github.com/MOMISBACK/ProtPeek');
+    expect(options.sharePageUrl).toBe('https://groups.google.com/g/protpeek-android-app');
     options.openSharePage();
     expect(bridge.openSharePage).toHaveBeenCalledOnce();
     expect(bridge.openFeedbackForm).not.toHaveBeenCalled();
