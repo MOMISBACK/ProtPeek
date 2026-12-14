@@ -113,6 +113,10 @@ function installArticleChangeMonitor(): void {
 export default defineUnlistedScript({
   globalName: true,
   main() {
+    if (document.contentType === 'application/pdf' ||
+      (document.body?.childElementCount === 1 && document.body.firstElementChild?.matches('embed[type="application/pdf"]'))) {
+      return { protpeekPdf: true };
+    }
     installArticleChangeMonitor();
     return new ArticleStructureScanner().scan(captureArticleSnapshot());
   },

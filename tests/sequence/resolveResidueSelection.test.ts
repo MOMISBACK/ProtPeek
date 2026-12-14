@@ -107,4 +107,31 @@ describe('resolveResidueSelection', () => {
       resolveResidueSelection(parseResidueSelection('A:10-14'), chains, 2),
     ).toThrow('selection is too large');
   });
+
+  it('preserves the case of insertion codes in picks and ranges', () => {
+    const mixed = [{
+      ...chains[0]!,
+      residues: [...chains[0]!.residues, {
+        authNumber: 11, chainId: 'A', code: 'G', compId: 'GLY',
+        insertionCode: 'a', isObserved: true, labelNumber: 6,
+      }],
+    }];
+    const upper = { chainId: 'A', number: 11, insertionCode: 'A' };
+    const lower = { chainId: 'A', number: 11, insertionCode: 'a' };
+    const resolve = (text: string) => resolveResidueSelection(parseResidueSelection(text), mixed);
+    expect(resolve('A:g11a')).toEqual([lower]);
+    expect(resolve('A:s11A')).toEqual([upper]);
+    expect(resolve('A:11a-11a')).toEqual([lower]);
+    expect(resolve('A:11A-11a')).toEqual([upper, lower]);
+    expect(() => resolve('A:11a-11A')).toThrow('ascending');
+    expect(() => resolveResidueSelection(parseResidueSelection('A:11a'), chains))
+      .toThrow('A:11a is not observed');
+  });
+
+
+  it('rejects ambiguous author chain IDs instead of choosing the first polymer', () => {
+    const duplicate = { ...chains[0]!, labelId: 'B' };
+    expect(() => resolveResidueSelection(parseResidueSelection('A:10'), [...chains, duplicate]))
+      .toThrow('Chain A is ambiguous');
+  });
 });

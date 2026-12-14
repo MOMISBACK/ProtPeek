@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   ArticleChangeRefreshDebouncer,
-  TabRefreshDeduper,
+  parsePanelMessage,
   articlePageChangedMessage,
   isCompletedActiveTabUpdate,
   isRefreshableActiveTabUpdate,
@@ -28,13 +28,11 @@ describe('side-panel session', () => {
     expect(parseSidePanelTabActivatedMessage(message)).toBeUndefined();
   });
 
-  it('coalesces a delayed activation scan after an immediate completed-page scan', () => {
-    const deduper = new TabRefreshDeduper();
-    deduper.recordCompletion(4, 1_000);
-
-    expect(deduper.shouldRunActivation(4, 1_100)).toBe(false);
-    expect(deduper.shouldRunActivation(4, 1_250)).toBe(true);
-    expect(deduper.shouldRunActivation(5, 1_100)).toBe(true);
+  it('keeps toolbar requests distinct from messages that trigger tab injection', () => {
+    const toolbar = { type: 'protpeek-toolbar-refresh', tabId: 4, windowId: 12 };
+    expect(parsePanelMessage(toolbar)).toEqual(toolbar);
+    expect(parseSidePanelTabActivatedMessage(toolbar)).toBeUndefined();
+    expect(parsePanelMessage({ ...toolbar, tabId: -1 })).toBeUndefined();
   });
 
   it('refreshes only a completed active tab from the panel window', () => {

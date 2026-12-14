@@ -169,4 +169,24 @@ describe('Residues input / sequence / viewer synchronization', () => {
     expect(selectedNumbers(panel)).toEqual([]);
     panel.dispose();
   });
+
+  it('does not highlight a missing position with the same label as an observed author ID', () => {
+    const { panel } = panelWithMetadata();
+    panel.setMetadata({
+      ...metadata,
+      chains: [chain('A', [
+        { ...residue('A', 525), labelNumber: 524, code: 'P', compId: 'PRO' },
+        {
+          chainId: 'A', labelNumber: 525, code: 'K', compId: 'LYS',
+          insertionCode: '', isObserved: false,
+        },
+      ])],
+    });
+    clickResidue(panel, '525');
+    expect(selectedNumbers(panel)).toEqual(['525']);
+    const missing = panel.inspector.querySelector('.residue-cell.is-missing');
+    expect(missing?.getAttribute('aria-pressed')).toBe('false');
+    panel.dispose();
+  });
+
 });

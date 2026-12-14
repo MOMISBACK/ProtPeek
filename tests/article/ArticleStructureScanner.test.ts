@@ -291,7 +291,7 @@ describe('trusted UniProt and AlphaFold links', () => {
     ['https://alphafold.ebi.ac.uk/api/prediction/Q9Y261', ['Q9Y261']],
     [
       'https://alphafold.ebi.ac.uk/files/AF-P69905-F1-model_v4.cif',
-      ['AF-P69905-F1'],
+      ['AF-P69905-F1-model_v4'],
     ],
   ])('extracts official URL %s', (url, expected) => {
     expect(
@@ -334,8 +334,8 @@ describe('trusted UniProt and AlphaFold links', () => {
         type: 'uniprot',
       },
       {
-        displayId: 'AF-Q9Y261-F1',
-        id: 'AF-Q9Y261-F1',
+        displayId: 'AF-Q9Y261-F1-model_v4',
+        id: 'AF-Q9Y261-F1-model_v4',
         sources: ['link'],
         type: 'alphafold',
       },
@@ -511,4 +511,93 @@ describe('trusted compact values', () => {
       expect(detectPdbIdentifiersInTrustedValue(value)).toEqual([]);
     },
   );
+});
+
+describe('joint PDB and EMDB deposits in plain text', () => {
+  it('finds the four PDB codes after an EMDB list (PMC9483110)', () => {
+    const text = 'Electron Microscopy Data Bank (EMDB) and Protein Data Bank (PDB) under accession numbers ' +
+      'EMD-14001, EMD-14002, EMD-14003, EMD-14004, EMD-32404, EMD-14051, and EMD-14052 ' +
+      'and 7QIW, 7QIX, 7QIY, and 7QIZ.';
+    expect(ids({ text })).toEqual(['7qiw', '7qix', '7qiy', '7qiz']);
+  });
+
+  it('finds six interleaved map/model pairs (PMC13127576)', () => {
+    const text = [
+      'EMDB and PDB under accession codes:',
+      '- EMD-73268, 9YOP (WT docked);',
+      '- EMD-73367, 9YRG (WT undocked);',
+      '- EMD-73288, 9YP9 (WT + Mava docked);',
+      '- EMD-73362, 9YR7 (WT + Mava undocked);',
+      '- EMD-73283, 9YP4 (WT + OM docked);',
+      '- EMD-73368, 9YRH (WT + OM undocked).',
+    ].join('\n');
+    expect(ids({ text })).toEqual(['9yop', '9yrg', '9yp9', '9yr7', '9yp4', '9yrh']);
+  });
+
+  it.each([
+    ['PDB (ID: 1AON)', ['1aon']],
+    ['PDB (accession code: 7YWY)', ['7ywy']],
+    ['PDB accession no. 7YWY.', ['7ywy']],
+    ['EMDB and PDB under accession codes EMD-14352 and 7YWY, respectively.', ['7ywy']],
+    ['PDB and EMDB: 7YWY, EMD-14352; 1AON, EMD-10000.', ['7ywy', '1aon']],
+    ['PDB/EMDB codes: 7YWY/EMD-14352 and 1AON/EMD-10000.', ['7ywy', '1aon']],
+    ['PDB and Electron Microscopy Data Bank (EMDB) accessions: 7YWY, EMD-14352.', ['7ywy']],
+    ['EMDB and PDB, respectively, under accession codes EMD-14352 and 7YWY.', ['7ywy']],
+    ['PDB ID: 7YWY, 2022.', ['7ywy']],
+    ['PDB ID: 7YWY and 3000 particles', ['7ywy']],
+    ['PDB 2024 update', []],
+    ['PDB 1000 entries', []],
+    ['EMDB: EMD-14352, 7YWY', []],
+    ['PDB and EMDB: EMD-14352 and a sample 7YWY', []],
+    ['PDB and EMDB: EMD-14352, 7YWY_extra', []],
+    ['PDB and EMDB: EMD-14352. The sample 7YWY was used.', []],
+    ['PDB 7YWY, 2022. See https://www.rcsb.org/structure/2022.', ['7ywy', '2022']],
+  ])('keeps bounded PDB context in %s', (text, expected) => {
+    expect(ids({ text })).toEqual(expected);
+  });
+});
+
+describe('precise UniProt and AlphaFold references', () => {
+  it.each([
+    ['UniProt entry P69905', ['P69905']],
+    ['UniProt IDs are P69905 and P04637.', ['P69905', 'P04637']],
+    ['UniProt accession no. P04637-2', ['P04637-2']],
+    ['UniProt IDs: P69905, P04637-2, and Q9Y261.', ['P69905', 'P04637-2', 'Q9Y261']],
+    ['UniProt entries P04637-2, P04637-3 and P04637.', ['P04637-2', 'P04637-3', 'P04637']],
+    ['UniProtKB/TrEMBL A0A023GPI8-2', ['A0A023GPI8-2']],
+    ['UniProt: P04637‑2 and Q9Y261.', ['P04637-2', 'Q9Y261']],
+    ['UniProt: P04637-0 and Q9Y261.', ['Q9Y261']],
+    ['UniProt: P04637-2x', []],
+    ['UniProt: P04637-999999999999999999999.', []],
+    ['UniProt: P04637-2-2.', []],
+    ['UniProt sample, Q9Y261', []],
+    ['AF-P04637-2-F1 and AF-P04637-3-F1-model_v6.cif', ['AF-P04637-2-F1', 'AF-P04637-3-F1-model_v6']],
+    ['AF-P04637-2-F1-model_v0 and AF-Q9Y261-F1-model_vX', []],
+    ['AF-P04637-F1-model_v4, AF-P04637-F1-model_v6', ['AF-P04637-F1-model_v4', 'AF-P04637-F1-model_v6']],
+  ])('preserves explicit identity and list boundaries in %s', (text, expected) => {
+    expect(ids({ text })).toEqual(expected);
+  });
+
+  it('does not silently clip an isoform suffix at the context limit', () => {
+    expect(ids({ text: 'UniProt' + ' '.repeat(1018) + 'P04637-2' })).toEqual([]);
+  });
+
+  it('preserves the order and versions of printed official URLs with no HTML links', () => {
+    const text = 'See (https://www.uniprot.org/uniprotkb/P04637-2/entry), PDB 7YWY, ' +
+      'https://alphafold.ebi.ac.uk/entry/P69905 and ' +
+      'https://alphafold.ebi.ac.uk/files/AF-Q9Y261-F1-model_v4.cif.';
+    expect(ids({ text })).toEqual(['P04637-2', '7ywy', 'P69905', 'AF-Q9Y261-F1-model_v4']);
+  });
+
+  it('does not turn model-like paths on unrelated hosts into citations', () => {
+    const text = 'https://example.test/uniprotkb/P04637/entry ' +
+      'https://alphafold.ebi.ac.uk.example.test/files/AF-Q9Y261-F1-model_v4.cif ' +
+      'https://example.test/pdb_00001aon';
+    expect(ids({ text })).toEqual([]);
+  });
+
+  it('handles a serial comma in an explicitly trusted field', () => {
+    expect(ids({ metadata: [{ name: 'uniprot', content: 'P04637-2, P04637-3, and Q9Y261' }] }))
+      .toEqual(['P04637-2', 'P04637-3', 'Q9Y261']);
+  });
 });

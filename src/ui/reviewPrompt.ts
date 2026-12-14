@@ -38,7 +38,7 @@ function parseState(value: unknown): ReviewState | undefined {
 export class ReviewPromptSchedule {
   readonly #storage: ReviewStorage;
   readonly #now: () => number;
-  #queue: Promise<unknown> = Promise.resolve();
+  static readonly #queues = new WeakMap<ReviewStorage, Promise<unknown>>();
   #visible = false;
   #stopped = false;
 
@@ -104,11 +104,17 @@ export class ReviewPromptSchedule {
   }
 
   #serialize<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.#queue.then(operation);
-    this.#queue = result.catch(() => {
+    // Windows have separate JS contexts but share the extension origin.
+    // Hold the lock across both the read and the cooldown write.
+    const queue = ReviewPromptSchedule.#queues.get(this.#storage) ?? Promise.resolve();
+    const result = queue.then(() => {
+      const locks = globalThis.navigator?.locks;
+      return locks ? locks.request(REVIEW_PROMPT_STORAGE_KEY, operation) : operation();
+    });
+    ReviewPromptSchedule.#queues.set(this.#storage, result.catch(() => {
       // A storage failure disables requests for this panel session.
       this.#stopped = true;
-    });
+    }));
     return result;
   }
 }

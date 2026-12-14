@@ -48,4 +48,14 @@ describe('aggregateLigands', () => {
       expect.objectContaining({ compId: 'MG', count: 1, kind: 'ion' }),
     ]);
   });
+
+  it('keeps common Fe-S clusters, inorganic ions and unclassified compounds distinct', () => {
+    const compounds = ['FES', 'F3S', 'SF4', 'PO4', 'SO4', 'UNL'];
+    const result = aggregateLigands(compounds.map(compId => ({
+      compId, instanceId: compId, chainId: 'A', isPolymer: false, atomCount: 5,
+    })));
+    expect(Object.fromEntries(result.map(item => [item.compId, item.kind]))).toEqual({
+      FES: 'cofactor', F3S: 'cofactor', SF4: 'cofactor', PO4: 'ion', SO4: 'ion', UNL: 'other',
+    });
+  });
 });

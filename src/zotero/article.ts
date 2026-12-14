@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
-import { ArticleStructureScanner } from '../article';
+import { ArticleStructureScanner, type ArticleLinkSnapshot } from '../article';
+import { normalizePdfText } from '../pdf/text';
 import type { ZoteroArticleHost, ZoteroItem, ZoteroScanResult } from './types';
 
 export function isSupportedAttachment(item: ZoteroItem): boolean {
@@ -42,19 +43,27 @@ export async function resolveArticleAttachment(
 export async function scanZoteroArticle(
   host: ZoteroArticleHost,
   attachment: ZoteroItem,
+  readHtmlLinks?: (path: string) => Promise<ArticleLinkSnapshot[]>,
 ): Promise<ZoteroScanResult> {
   const title = attachment.getField('title') || 'Zotero attachment';
   const result = { tabId: attachment.id, title, structures: [] };
   try {
-    if (!await attachment.getFilePathAsync()) {
+    const path = await attachment.getFilePathAsync();
+    if (!path) {
       throw new Error('This attachment is not available locally. Download it in Zotero first.');
     }
-    // Read every PDF page directly, rather than relying on a potentially
-    // truncated or missing full-text index. This does not change the library.
-    const text = attachment.attachmentContentType === 'application/pdf'
-      ? (await host.PDFWorker.getFullText(attachment.id, null, true)).text
+    // Keep Zotero's own all-page extraction. Repair wrapped identifiers in the
+    // returned text only, leaving the attachment and Zotero index untouched.
+    const isPdf = attachment.attachmentContentType === 'application/pdf';
+    const text = isPdf
+      ? normalizePdfText((await host.PDFWorker.getFullText(attachment.id, null, true)).text)
       : await attachment.attachmentText;
-    if (!text.trim()) {
+    let links: ArticleLinkSnapshot[] = [];
+    if (!isPdf && readHtmlLinks && isSupportedAttachment(attachment)) {
+      try { links = await readHtmlLinks(path); }
+      catch { /* Older hosts and unreadable snapshots still have Zotero's extracted text. */ }
+    }
+    if (!text.trim() && links.length === 0) {
       throw new Error('No extractable text in this document. Use Open to enter an identifier; OCR is not included.');
     }
     const parent = attachment.parentID
@@ -66,12 +75,14 @@ export async function scanZoteroArticle(
           content: parent.getField(field),
         }))
       : [];
+    const url = parent ? parent.getField('url') : attachment.getField('url');
     return {
       ...result,
       structures: new ArticleStructureScanner().scan({
         text,
         metadata,
-        url: parent ? parent.getField('url') : attachment.getField('url'),
+        links,
+        ...(url ? { url } : {}),
       }),
     };
   } catch (error: unknown) {

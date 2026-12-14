@@ -1,8 +1,8 @@
 # ProtPeek for Zotero
 
-A desktop Zotero plugin built from the same identifier scanner, loaders, UI, and Mol* viewer as the ProtPeek browser extension. Current prototype: version 0.1.11.
+A desktop Zotero plugin built from the same identifier scanner, loaders, UI, and Mol* viewer as the ProtPeek browser extension. The source tree targets **0.1.12 (unreleased)**. The latest published download is **0.1.11**.
 
-## Installation
+## Install the published version
 
 1. Download [protpeek-zotero-0.1.11.xpi](https://github.com/MOMISBACK/ProtPeek/releases/download/zotero-v0.1.11/protpeek-zotero-0.1.11.xpi) from the [Zotero 0.1.11 release](https://github.com/MOMISBACK/ProtPeek/releases/tag/zotero-v0.1.11). In Firefox, **right-click → Save Link As…** to download the file rather than trying to install it as a Firefox extension. The download is already an `.xpi`; do not unzip it.
 2. In Zotero, open **Tools → Plugins**.
@@ -14,6 +14,16 @@ To replace an older version, install the new XPI through the same Plugins window
 The manifest targets the desktop Zotero 7–10 plugin APIs. The package is intended for Windows, macOS, and Linux; native-platform verification and any remaining limitations are recorded in [VALIDATION.md](./VALIDATION.md). It does not extend Zotero's website or mobile apps.
 
 For development builds, each successful [CI run](https://github.com/MOMISBACK/ProtPeek/actions/workflows/ci.yml) also provides a `protpeek-zotero` artifact. GitHub requires sign-in to download that ZIP; unzip it to obtain the `.xpi`.
+
+## Changes in the 0.1.12 development build
+
+- **Article** counts detected identifiers. ProtPeek checks model availability when you open a result. It retains explicit UniProt isoforms and AlphaFold fragments. An unavailable requested model produces an error.
+- Zotero’s own PDF worker reads every page. Before scanning that text, ProtPeek rejoins recognisable identifiers split by line wrapping. For example, `P04637-` at the end of one line followed by `2` on the next retains the isoform suffix. This step runs in memory and leaves the PDF and Zotero index untouched. The plugin does not include a separate PDF engine or OCR.
+- The HTML and XHTML scanner also reads absolute HTTP(S) links from the saved attachment, including links labelled “here”. A separate, inert HTML template keeps its scripts and embedded resources inactive. The link pass reads up to the first 4 MiB, skips markup with more than 60,000 opening angle brackets and considers up to 5,000 links of at most 1,000 characters each. Text extraction continues if this pass fails. The link pass does not inspect PDF annotations.
+- Selecting a free ligand such as ALA excludes alanine residues in proteins. The sequence display distinguishes an observed residue from an unresolved position with the same number.
+- **Download structure** exports the visible atomic coordinates of one model. Use **Isolate** to restrict the export to a selection. An export with fewer atoms than the loaded model uses a filename ending in `-subset.cif`. Keep the original file for biological assembly definitions, sequence annotations and connections that the coordinate export omits.
+- A failed replacement identifies any structure still displayed. Coordinate and image exports are disabled while the error is unresolved.
+- Temporary reader menus share one lifecycle listener per document. Closing the reader or disabling the plugin removes its controls.
 
 ## Usage
 
@@ -60,7 +70,7 @@ npm run build:zotero
 npm run verify:zotero
 ```
 
-Output: `release/protpeek-zotero-0.1.11.xpi`. The unpacked package is in `.output/zotero/`. No new npm dependencies were added.
+The development build writes `release/protpeek-zotero-0.1.12.xpi` and unpacks the plugin into `.output/zotero/`. The Zotero package uses the shared text normalizer and keeps PDF extraction in Zotero.
 
 The build aliases `wxt/browser` to a Zotero adapter for the shared UI. Session communication stays in memory; the background choice uses a narrow preference getter/setter. The viewer bridge exposes attachment scanning, this display preference, and callbacks to open the project page in the system browser. Lifecycle cleanup removes controls, unregisters reader hooks and the item-pane section, and closes viewer windows when disabled.
 
@@ -68,11 +78,11 @@ The Zotero entry point also provides a timer-based `setImmediate` implementation
 
 ## Publishing a Zotero release
 
-Update `zotero/manifest.json`, the download links, and [RELEASE_NOTES.md](./RELEASE_NOTES.md) for the new version, then merge the changes into `main`. Push a tag named `zotero-v<version>` at that commit. For version 0.1.11:
+Update `zotero/manifest.json` and [RELEASE_NOTES.md](./RELEASE_NOTES.md), then merge the changes into `main`. When ready to publish 0.1.12, tag the validated commit and push that tag. Update the public download links once the release artifact is available.
 
 ```sh
-git tag zotero-v0.1.11
-git push origin zotero-v0.1.11
+git tag zotero-v0.1.12
+git push origin zotero-v0.1.12
 ```
 
 Alternatively, include `[release-zotero]` in the commit or merge message on `main`. CI then creates the matching release tag at that validated commit.

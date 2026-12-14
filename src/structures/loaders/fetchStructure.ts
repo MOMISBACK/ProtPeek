@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-import { StructureLoadError } from './errors';
+import { StructureLoadError, toStructureLoadError } from './errors';
 
 const MAX_REMOTE_FILE_BYTES = 512 * 1024 * 1024;
 
@@ -103,8 +103,7 @@ export async function fetchFirstAvailable(
   signal: AbortSignal,
   fetcher: typeof fetch = fetch,
 ): Promise<FetchStructureResult> {
-  let lastStatus: number | undefined;
-  let lastError: unknown;
+  let failure: StructureLoadError | undefined;
 
   throwIfAborted(signal);
 
@@ -119,10 +118,11 @@ export async function fetchFirstAvailable(
         signal,
       });
       throwIfAborted(signal);
-      lastStatus = response.status;
       if (!response.ok) {
         discardResponse(response);
-        lastError = undefined;
+        if (response.status !== 404) {
+          failure ??= new StructureLoadError('network', `Structure service returned HTTP ${response.status}`);
+        }
         continue;
       }
 
@@ -144,18 +144,16 @@ export async function fetchFirstAvailable(
       };
     } catch (error) {
       if (signal.aborted) throwIfAborted(signal, error);
-      lastStatus = undefined;
-      lastError = error;
+      const current = toStructureLoadError(error);
+      if (current.code === 'aborted') throw current;
+      // A fallback 404 cannot erase evidence that a file exists or that
+      // the primary service was unavailable. Prefer actionable file errors.
+      if (!failure || current.code === 'file-too-large' ||
+        (current.code === 'invalid-file' && failure.code === 'network')) failure = current;
     }
   }
 
-  if (lastStatus === 404) {
-    throw new StructureLoadError('not-found', 'Structure not found');
-  }
-
-  if (lastError instanceof StructureLoadError) throw lastError;
-
-  throw new StructureLoadError('network', 'The structure service is unavailable', {
-    cause: lastError,
-  });
+  if (failure) throw failure;
+  if (!candidates.length) throw new StructureLoadError('network', 'No structure service configured');
+  throw new StructureLoadError('not-found', 'Structure not found');
 }

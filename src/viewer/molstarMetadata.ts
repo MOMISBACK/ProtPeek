@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 import { Column } from 'molstar/lib/mol-data/db.js';
+import {
+  getNucleicOneLetterCode,
+  getProteinOneLetterCode,
+} from 'molstar/lib/mol-model/sequence/constants.js';
 import { AtomicHierarchy } from 'molstar/lib/mol-model/structure/model/properties/atomic/hierarchy.js';
 import type { Model, Structure } from 'molstar/lib/mol-model/structure.js';
 import type {
@@ -8,7 +12,11 @@ import type {
 } from 'molstar/lib/mol-model/structure/model/indexing.js';
 
 import { mapStructureSequence } from '../sequence/residueMapping';
-import { aggregateLigands } from '../structures/metadata/ligands';
+import {
+  aggregateLigands,
+  isWaterComponent,
+  type NonPolymerInstance,
+} from '../structures/metadata/ligands';
 import type {
   ChainInfo,
   StructureMetadata,
@@ -26,6 +34,11 @@ function entityDescription(model: Model, entityIndex: number): string {
     .map((value) => cleanCifValue(String(value ?? '')))
     .filter(Boolean)
     .join('; ');
+}
+
+function observedCode(compId: string): string {
+  const aminoAcid = getProteinOneLetterCode(compId);
+  return aminoAcid === 'X' ? getNucleicOneLetterCode(compId) : aminoAcid;
 }
 
 function extractChains(model: Model): ChainInfo[] {
@@ -48,7 +61,7 @@ function extractChains(model: Model): ChainInfo[] {
     seen.add(key);
 
     const canonicalSequence = model.sequence.byEntityKey[entityIndex]?.sequence;
-    let canonical: Array<{
+    const canonical: Array<{
       code: string;
       compId: string;
       labelNumber: number;
@@ -68,6 +81,9 @@ function extractChains(model: Model): ChainInfo[] {
       hierarchy,
       typedChainIndex,
     );
+    // Without entity_poly_seq, Mol* can infer an entity's sequence from
+    // just its first copy. Other copies may contain different positions.
+    const extraPositions = new Set<number>();
     const observed = [];
     for (
       let residueIndex = Number(startResidue);
@@ -86,13 +102,17 @@ function extractChains(model: Model): ChainInfo[] {
       const canonicalIndex = labelNumber === undefined
         ? -1
         : canonicalSequence?.index(labelNumber) ?? -1;
+      const code = canonicalIndex >= 0 && canonicalSequence !== undefined
+        ? canonicalSequence.code.value(canonicalIndex)
+        : observedCode(compId);
+      if (labelNumber !== undefined && canonicalIndex < 0 && !extraPositions.has(labelNumber)) {
+        canonical.push({ code, compId, labelNumber });
+        extraPositions.add(labelNumber);
+      }
       observed.push({
         authNumber: hierarchy.residues.auth_seq_id.value(typedResidueIndex),
         chainId: authId || labelId,
-        code:
-          canonicalIndex >= 0 && canonicalSequence !== undefined
-            ? canonicalSequence.code.value(canonicalIndex)
-            : 'X',
+        code,
         compId,
         insertionCode: cleanCifValue(
           hierarchy.residues.pdbx_PDB_ins_code.value(typedResidueIndex),
@@ -101,22 +121,8 @@ function extractChains(model: Model): ChainInfo[] {
       });
     }
 
-    if (canonical.length === 0) {
-      const observedByLabel = new Map<
-        number,
-        { code: string; compId: string; labelNumber: number }
-      >();
-      for (const residue of observed) {
-        if (residue.labelNumber === undefined) continue;
-        observedByLabel.set(residue.labelNumber, {
-          code: residue.code,
-          compId: residue.compId,
-          labelNumber: residue.labelNumber,
-        });
-      }
-      canonical = [...observedByLabel.values()].sort(
-        (left, right) => left.labelNumber - right.labelNumber,
-      );
+    if (extraPositions.size > 0) {
+      canonical.sort((left, right) => left.labelNumber - right.labelNumber);
     }
 
     chains.push({
@@ -132,9 +138,23 @@ function extractChains(model: Model): ChainInfo[] {
   return chains;
 }
 
-function extractLigands(model: Model) {
+interface ModelLigand extends NonPolymerInstance {
+  authId: string;
+  labelId: string;
+  entityId: string;
+  number: number;
+  insertionCode: string;
+}
+
+// Share the same list between the chips and the molecular queries. In particular,
+// a free amino acid and the residues of a protein share a chemical component ID.
+const ligandCache = new WeakMap<Model, readonly ModelLigand[]>();
+
+export function modelLigands(model: Model): readonly ModelLigand[] {
+  const cached = ligandCache.get(model);
+  if (cached !== undefined) return cached;
   const hierarchy = model.atomicHierarchy;
-  const instances = [];
+  const instances: ModelLigand[] = [];
 
   for (let residueIndex = 0; residueIndex < hierarchy.residues._rowCount; residueIndex += 1) {
     const atomStart = hierarchy.residueAtomSegments.offsets[residueIndex];
@@ -146,10 +166,13 @@ function extractLigands(model: Model) {
     const entityType = entityIndex < 0
       ? 'unknown'
       : model.entities.data.type.value(entityIndex);
+    if (entityType !== 'non-polymer' && entityType !== 'branched') continue;
     const compId = hierarchy.atoms.label_comp_id.value(atomStart);
-    const chainId =
-      cleanCifValue(hierarchy.chains.auth_asym_id.value(chainIndex)) ||
-      cleanCifValue(hierarchy.chains.label_asym_id.value(chainIndex));
+    if (isWaterComponent(compId)) continue;
+    const authId = hierarchy.chains.auth_asym_id.value(chainIndex);
+    const labelId = hierarchy.chains.label_asym_id.value(chainIndex);
+    const entityId = hierarchy.chains.label_entity_id.value(chainIndex);
+    const chainId = cleanCifValue(authId) || cleanCifValue(labelId);
     const authorNumber = hierarchy.residues.auth_seq_id.value(residueIndex);
     const insertionCode = cleanCifValue(
       hierarchy.residues.pdbx_PDB_ins_code.value(residueIndex),
@@ -160,13 +183,19 @@ function extractLigands(model: Model) {
       atomCount: atomEnd - atomStart,
       chainId,
       compId,
-      instanceId: `${chainId}:${authorNumber}${insertionCode}:${compId}`,
-      isPolymer: entityType === 'polymer',
+      authId,
+      labelId,
+      entityId,
+      number: authorNumber,
+      insertionCode,
+      instanceId: String(residueIndex),
+      isPolymer: false,
       ...(component?.name === undefined ? {} : { name: component.name }),
     });
   }
 
-  return aggregateLigands(instances);
+  ligandCache.set(model, instances);
+  return instances;
 }
 
 export function extractMolstarMetadata(
@@ -177,7 +206,7 @@ export function extractMolstarMetadata(
   return {
     atomCount: structure.elementCount,
     chains: model === undefined ? [] : extractChains(model),
-    ligands: model === undefined ? [] : extractLigands(model),
+    ligands: model === undefined ? [] : aggregateLigands(modelLigands(model)),
     source,
   };
 }

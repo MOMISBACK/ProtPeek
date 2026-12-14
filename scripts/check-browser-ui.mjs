@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { URL } from 'node:url';
+import { articleFixture } from '../tests/fixtures/articlePdf.ts';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const OUTPUT = join(ROOT, '.output/ui-check');
@@ -40,13 +41,29 @@ const extensionStub = `(() => {
   };
   const key = 'protpeek-ui-check-storage';
   const read = () => JSON.parse(localStorage.getItem(key) || '{}');
+  const article = globalThis.__UI_ARTICLE__ = { activeId: 21, results: {}, scanned: [] };
+  const tab = id => ({ id, url: article.url, active: id === article.activeId, windowId: 1, status: 'complete' });
   const api = {
     runtime: { id: 'protpeek-ui-check', onMessage: event(), sendMessage: async () => ({ refreshed: false }) },
     windows: { getCurrent: async () => ({ id: 1 }) },
     tabs: {
       create: async ({ url }) => { globalThis.__UI_CHECK_REVIEW_URL__ = url; return {}; },
-      query: async () => [], get: async () => ({ id: 1, active: true, windowId: 1, status: 'complete' }),
+      query: async () => [tab(article.activeId)], get: async id => tab(id),
       onActivated: event(), onUpdated: event(),
+    },
+    scripting: {
+      async executeScript({ target, files }) {
+        if (target.tabId !== article.activeId || files[0] !== '/article-scan.js') {
+          throw new Error('Unexpected article scan target');
+        }
+        article.scanned.push(target.tabId);
+        const result = article.results[target.tabId] ?? [];
+        if (article.holdNext) {
+          article.holdNext = false;
+          await new Promise(resolve => { article.release = resolve; });
+        }
+        return [{ result }];
+      },
     },
     storage: {
       onChanged: event(),
@@ -490,34 +507,89 @@ async function checkNavigationAndFooter(client, label) {
 
 async function checkStructureCount(client, target) {
   const badge = `document.querySelector('#page-tab .structure-count')`;
+  const empty = `document.querySelector('.page-scan-status')?.textContent?.startsWith('No ')`;
+  const state = 'globalThis.__UI_ARTICLE__';
+  await waitFor(client, empty, 'initial empty article scan');
   assert.equal(await client.evaluate(`Boolean(${badge}?.hidden)`), true,
     'The article structure count must be hidden when no structures were found');
-  await client.evaluate(`globalThis.browser.tabs.onActivated.emit({ tabId: 21, windowId: 1 })`);
   const structures = [
     { id: '1crn', displayId: '1CRN', type: 'pdb', format: 'legacy', sources: ['text'] },
     { id: 'P69905', displayId: 'P69905', type: 'uniprot', sources: ['text'] },
   ];
-  const emitScan = (tabId, found) => client.evaluate(`globalThis.browser.storage.onChanged.emit({
-    'protpeek.scan.1': { newValue: ${JSON.stringify({ tabId, structures: found })} },
-  }, 'session')`);
-  await emitScan(21, structures);
-  assert.equal(await client.evaluate(`Number(${badge}?.textContent)`), 2,
-    'The badge must count both PDB and protein identifiers found in the article');
+  await client.evaluate(`(() => {
+    ${state}.results = ${JSON.stringify({ 21: structures, 22: structures.slice(0, 1) })};
+    globalThis.browser.tabs.onUpdated.emit(21, { status: 'complete' }, { windowId: 1, active: true });
+  })()`);
+  await waitFor(client, `Number(${badge}?.textContent) === 2`, 'mixed identifier count');
+  assert.equal(await client.evaluate("document.querySelector('.results-heading')?.textContent"), '2 IDENTIFIERS DETECTED',
+    'A text match does not establish that a structure is available');
   assert.equal(await client.evaluate(`${badge}?.hidden`), false,
     'The nonzero article structure count must be visible');
-  await client.evaluate(`globalThis.browser.tabs.onActivated.emit({ tabId: 22, windowId: 1 })`);
-  assert.equal(await client.evaluate(`${badge}?.hidden`), true,
-    'Changing the active article must reset the previous count');
-  await emitScan(21, structures);
-  assert.equal(await client.evaluate(`${badge}?.hidden`), true,
-    'A late scan from the previous article must not restore its count');
-  await emitScan(22, structures.slice(0, 1));
-  assert.equal(await client.evaluate(`Number(${badge}?.textContent)`), 1,
-    'A scan of the new article must update the count');
-  await emitScan(22, []);
-  assert.equal(await client.evaluate(`${badge}?.hidden`), true,
-    'An empty rescan must hide the badge');
-  report.checks.push({ name: `${target}-article-structure-count`, mixedIdentifiers: true, activeTabReset: true, staleScansIgnored: true });
+
+  // Hold a manual rescan of A, switch A → B → A before B is scanned, then
+  // release the outdated manual response. No storage notification is fired.
+  await client.evaluate(`(() => { ${state}.holdNext = true; ${state}.results[21] = []; })()`);
+  await click(client, '.page-view .scan-button');
+  await waitFor(client, `typeof ${state}.release === 'function'`, 'held manual scan');
+  assert.equal(await client.evaluate(`(() => {
+    ${state}.results[21] = ${JSON.stringify(structures)};
+    ${state}.activeId = 22;
+    globalThis.browser.tabs.onActivated.emit({ tabId: 22, windowId: 1 });
+    const cleared = ${badge}.hidden;
+    ${state}.activeId = 21;
+    globalThis.browser.tabs.onActivated.emit({ tabId: 21, windowId: 1 });
+    return cleared && ${badge}.hidden;
+  })()`), true, 'Changing the active article must reset the previous count');
+  await waitFor(client, `Number(${badge}?.textContent) === 2 && !${badge}.hidden`, 'same article after quick return');
+  await client.evaluate(`${state}.release()`);
+  await settled(client);
+  assert.equal(await client.evaluate(`Number(${badge}?.textContent)`), 2,
+    'A late response from the previous visit must not clear the current result');
+  await client.evaluate(`(() => {
+    ${state}.activeId = 22;
+    globalThis.browser.tabs.onActivated.emit({ tabId: 22, windowId: 1 });
+  })()`);
+  await waitFor(client, `Number(${badge}?.textContent) === 1`, 'new article count');
+  await client.evaluate(`${state}.results[22] = []`);
+  for (let index = 0; index < 2; index++) {
+    await click(client, '.page-view .scan-button');
+    await waitFor(client, `${empty} && !document.querySelector('.page-view .scan-button').disabled`, 'empty manual rescan');
+    assert.equal(await client.evaluate(`${badge}?.hidden`), true, 'An empty rescan must hide the badge');
+  }
+  const scanned = await client.evaluate(`${state}.scanned`);
+  assert.deepEqual(scanned, [21, 21, 21, 21, 22, 22, 22]);
+  report.checks.push({ name: `${target}-article-structure-count`, mixedIdentifiers: true, activeTabReset: true,
+    staleScansIgnored: true, identicalRescan: true, scanned });
+}
+
+async function checkPdf(client, target) {
+  const update = url => client.evaluate(`(() => {
+    globalThis.__UI_ARTICLE__.url = ${JSON.stringify(url)};
+    globalThis.browser.tabs.onUpdated.emit(22, { status: 'complete', url: globalThis.__UI_ARTICLE__.url },
+      { windowId: 1, active: true, status: 'complete' });
+  })()`);
+  const ids = `[...document.querySelectorAll('.scan-result .result-id')].map(e => e.textContent)`;
+  const expected = ['7YWY', 'P04637-2', '1AON', '1GRL', 'AF-P04637-2-F1-model_v6', '1CRN'];
+  const origin = await client.evaluate('location.origin');
+  await update(origin + '/article.pdf#page=2');
+  await waitFor(client, `${ids}.length === 6`, 'automatic PDF text and link detection');
+  assert.deepEqual((await client.evaluate(ids)).sort(), expected.slice().sort());
+  await update(origin + '/blocked.pdf');
+  await waitFor(client, `document.querySelector('.page-scan-status').textContent.includes('Open PDF')`, 'PDF fallback');
+  assert.deepEqual(await client.evaluate(ids), []);
+  await client.evaluate(`(() => {
+    const dt = new DataTransfer();
+    const data = Uint8Array.from(atob('${Buffer.from(articleFixture()).toString('base64')}'), ch => ch.charCodeAt(0));
+    dt.items.add(new File([data], 'test.pdf', { type: 'application/pdf' }));
+    document.querySelector('#page-panel').dispatchEvent(new DragEvent('drop', {
+      bubbles: true, cancelable: true, dataTransfer: dt
+    }));
+  })()`);
+  await waitFor(client, `${ids}.length === 6`, 'local PDF drop');
+  assert.deepEqual((await client.evaluate(ids)).sort(), expected.slice().sort());
+  await update(origin + '/article.html');
+  await waitFor(client, `document.querySelector('.page-scan-status').textContent.startsWith('No ')`, 'return to HTML');
+  report.checks.push({ name: `${target}-pdf`, online: true, blocked: true, drop: true, ids: expected });
 }
 
 async function checkViewerControls(client, target) {
@@ -584,6 +656,7 @@ async function checkExtension(client, origin, target) {
   report.checks.push({ name: `${target}-feedback-link-configuration` });
   await checkNavigationAndFooter(client, `${target}-initial`);
   await checkStructureCount(client, target);
+  await checkPdf(client, target);
 
   for (const theme of ['light', 'dark']) {
     await client.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
@@ -642,6 +715,24 @@ async function checkExtension(client, origin, target) {
   await client.call('Emulation.setDeviceMetricsOverride', { width: 400, height: 900, deviceScaleFactor: 1, mobile: false });
   await click(client, '.viewer-actions .viewer-button[title="Reset view"]');
   await checkPng(client, 'black', `${target}-export-after-reset`);
+  // A failed replacement must never leave the old structure silently exportable.
+  await client.evaluate(`(() => {
+    const files = new DataTransfer();
+    files.items.add(new File(['unsupported'], 'replacement.txt'));
+    document.querySelector('.viewer-frame').dispatchEvent(new DragEvent('drop', { dataTransfer: files }));
+  })()`);
+  await waitFor(client, "!document.querySelector('.error-box').hidden", 'replacement error');
+  const failure = await client.evaluate(`({
+    message: document.querySelector('.error-box span').textContent,
+    status: document.querySelector('.load-status').textContent,
+    blocked: ['.image-button', '.download-button'].every(selector => document.querySelector(selector).disabled),
+  })`);
+  assert.ok(failure.message.includes('replacement.txt') && failure.message.includes('Still showing minimal.pdb'));
+  assert.equal(failure.status, '');
+  assert.equal(failure.blocked, true);
+  await click(client, '.keep-button');
+  assert.equal(await client.evaluate("document.querySelector('.download-button').disabled"), false);
+  report.checks.push({ name: `${target}-failed-replacement`, ...failure });
   // Loading another local structure must retain the selected background.
   await openFixture(client, join(ROOT, 'tests/fixtures/minimal.cif'));
   await checkPng(client, 'black', `${target}-export-after-reload-structure`);
@@ -745,10 +836,15 @@ async function checkDocs(client, origin) {
 }
 
 async function serve(root) {
-  const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
+  const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
   const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url, 'http://localhost');
+      if (url.pathname === '/article.pdf') {
+        response.writeHead(200, { 'Content-Type': 'application/pdf' });
+        response.end(articleFixture());
+        return;
+      }
       let path = resolve(root, `.${decodeURIComponent(url.pathname)}`);
       if (!path.startsWith(`${root}${sep}`) && path !== root) throw new Error('Invalid asset path');
       if ((await stat(path)).isDirectory()) path = join(path, 'index.html');

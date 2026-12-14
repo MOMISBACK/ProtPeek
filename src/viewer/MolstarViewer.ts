@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
+import { chainTargetKey, type ChainTarget } from '../structures/chainTarget';
 import {
   StructureElement,
   StructureProperties,
   Unit,
-  to_mmCIF,
 } from 'molstar/lib/mol-model/structure.js';
 import { createStructureRepresentationParams } from 'molstar/lib/mol-plugin-state/helpers/structure-representation-params.js';
 import { structureUnion } from 'molstar/lib/mol-model/structure/query/utils/structure-set.js';
@@ -37,10 +37,8 @@ import type {
   ViewerBackground,
   ViewerSelection,
 } from './StructureViewer';
-import {
-  structureExportBlockName,
-  structureExportFilename,
-} from './structureExport';
+import { structureExportFilename } from './structureExport';
+import { exportCoordinates } from './coordinateExport';
 import { imageExportDimensions } from './imageExport';
 import { extractMolstarMetadata } from './molstarMetadata';
 import { atomicResidueLociFromClick } from './molstarInteraction';
@@ -140,8 +138,8 @@ export class MolstarViewer implements StructureViewer {
   #colorMode: StructureColorMode = 'chain';
   #currentLoci: StructureElement.Loci | null = null;
   #disposed = false;
-  #exportIdentity: { blockName: string; filename: string } | undefined;
-  #hiddenChains = new Set<string>();
+  #exportIdentity: { modelAtomCount: number; filename: string } | undefined;
+  #hiddenChains = new Map<string, ChainTarget>();
   #hoverFrame: number | undefined;
   #hoverKey = '';
   #loadGeneration = 0;
@@ -256,7 +254,7 @@ export class MolstarViewer implements StructureViewer {
       const firstFrameMs = performance.now() - firstFrameStartedAt;
       const filename = structureExportFilename(data);
       this.#exportIdentity = {
-        blockName: structureExportBlockName(filename),
+        modelAtomCount: structureData.elementCount,
         filename,
       };
 
@@ -318,17 +316,7 @@ export class MolstarViewer implements StructureViewer {
       throw new Error('No visible structure is available to export');
     }
 
-    const text = to_mmCIF(identity.blockName, structure, false, {
-      copyAllCategories: true,
-    });
-    if (typeof text !== 'string') {
-      throw new Error('The structure could not be exported as text mmCIF');
-    }
-    return {
-      filename: identity.filename,
-      mimeType: 'chemical/x-cif',
-      text,
-    };
+    return exportCoordinates(structure, identity.filename, identity.modelAtomCount);
   }
 
   async exportCurrentImage(): Promise<StructureImageExport> {
@@ -409,21 +397,22 @@ export class MolstarViewer implements StructureViewer {
     this.#plugin.managers.camera.focusLoci(this.#currentLoci, { durationMs: 180 });
   }
 
-  async setChainVisible(chainId: string, visible: boolean): Promise<void> {
+  async setChainVisible(chain: ChainTarget, visible: boolean): Promise<void> {
+    const chainId = chainTargetKey(chain);
     const wasHidden = this.#hiddenChains.has(chainId);
     if (visible) this.#hiddenChains.delete(chainId);
-    else this.#hiddenChains.add(chainId);
+    else this.#hiddenChains.set(chainId, chain);
     try {
       await this.#restoreRepresentations();
     } catch (error) {
-      if (wasHidden) this.#hiddenChains.add(chainId);
+      if (wasHidden) this.#hiddenChains.set(chainId, chain);
       else this.#hiddenChains.delete(chainId);
       throw error;
     }
   }
 
   async showAll(): Promise<void> {
-    const previouslyHidden = new Set(this.#hiddenChains);
+    const previouslyHidden = new Map(this.#hiddenChains);
     this.#hiddenChains.clear();
     try {
       await this.#restoreRepresentations();
@@ -446,7 +435,7 @@ export class MolstarViewer implements StructureViewer {
     }
     const schema = schemaForSelection(selection, structure);
     const loci = StructureElement.Schema.toLoci(structure, schema);
-    if (StructureElement.Loci.isEmpty(loci)) return;
+    if (StructureElement.Loci.isEmpty(loci)) throw new Error('No atoms match this selection');
 
     await this.#plugin.managers.structure.component.clear([structureRef]);
     const component = await this.#plugin.builders.structure.tryCreateComponentFromExpression(
@@ -460,7 +449,7 @@ export class MolstarViewer implements StructureViewer {
     );
     if (component === undefined) {
       await this.#restoreRepresentations();
-      return;
+      throw new Error('Could not isolate this selection');
     }
     const isWholeChain =
       (selection.chains?.length ?? 0) > 0 &&
@@ -703,7 +692,7 @@ export class MolstarViewer implements StructureViewer {
 
     const loci = StructureElement.Schema.toLoci(
       structure,
-      schemaForSelection({ chains: [...this.#hiddenChains] }, structure),
+      schemaForSelection({ chains: [...this.#hiddenChains.values()] }, structure),
     );
     if (StructureElement.Loci.isEmpty(loci)) return;
 
@@ -797,7 +786,7 @@ export class MolstarViewer implements StructureViewer {
         const residue = this.#residueFromLoci(event.current.loci);
         const key = residue === null
           ? ''
-          : `${residue.chainId}:${residue.number}:${residue.insertionCode}:${residue.compId}`;
+          : `${residue.chainId}:${residue.labelId}:${residue.number}:${residue.insertionCode}:${residue.compId}`;
         if (key === this.#hoverKey) return;
         this.#hoverKey = key;
         if (this.#hoverFrame !== undefined) cancelAnimationFrame(this.#hoverFrame);
@@ -833,6 +822,8 @@ export class MolstarViewer implements StructureViewer {
       );
       selected = {
         chainId: authChainId || labelChainId,
+        labelId: labelChainId,
+        isPolymer: StructureProperties.entity.type(location) === 'polymer',
         compId: StructureProperties.residue.label_comp_id(location),
         insertionCode: cleanCifValue(
           StructureProperties.residue.pdbx_PDB_ins_code(location),

@@ -181,6 +181,30 @@ summary {
   justify-content: space-between;
 }
 
+.page-heading .page-section-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.page-view.is-local-pdf .page-heading .page-section-title {
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.open-pdf-button {
+  flex: 0 0 auto;
+  margin: -5px 2px 0 auto;
+  min-height: 28px;
+}
+
+.page-view.is-dragover,
+#page-tab.is-dragover {
+  box-shadow: inset 0 0 0 2px var(--accent);
+  background: var(--accent-soft);
+}
+
 .scan-button {
   display: grid;
   width: 28px;
@@ -683,7 +707,15 @@ summary {
   max-width: calc(100% - 20px);
 }
 
+.status-line > button {
+  flex-shrink: 0;
+}
+
 .load-status:not(:empty) {
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
   padding: 4px 7px;
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -692,8 +724,16 @@ summary {
   box-shadow: 0 1px 3px rgb(0 0 0 / 7%);
 }
 
+.error-box > span {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
 .error-box {
   min-width: 0;
+  max-height: calc(100% - 20px);
+  overflow-y: auto;
+  flex-wrap: wrap;
   overflow-wrap: anywhere;
   position: absolute;
   z-index: 12;

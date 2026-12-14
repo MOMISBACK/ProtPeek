@@ -68,7 +68,7 @@ describe('PdbIdentifier', () => {
 });
 
 describe('UniProtIdentifier', () => {
-  it.each(['P69905', 'q9Y261', 'A2BC19', 'A0A023GPI8'])(
+  it.each(['P69905', 'q9Y261', 'A2BC19', 'A0A023GPI8', 'p04637-2', 'A0A023GPI8-12'])(
     'accepts official accession shape %s',
     (input) => {
       expect(UniProtIdentifier.parse(input)?.canonicalValue).toBe(
@@ -85,6 +85,10 @@ describe('UniProtIdentifier', () => {
     'P69-05',
     'A0A023GPI',
     'A0A023GPI88',
+    'P04637-0',
+    'P04637-02',
+    'P04637-2-1',
+    'P04637-999999999999999999',
   ])('rejects invalid accession syntax: %s', (input) => {
     expect(UniProtIdentifier.parse(input)).toBeNull();
   });
@@ -106,12 +110,29 @@ describe('AlphaFoldIdentifier', () => {
   });
 
   it.each([
+    'af-p04637-2-f3-model_v6',
+    'AF-P04637-2-F3-MODEL_V6.bcif',
+    'AF-P04637-2-F3-model_v6.cif',
+  ])('preserves isoform, fragment and model version for %s', input => {
+    const model = AlphaFoldIdentifier.from(input);
+    expect(model.accession.canonicalValue).toBe('P04637-2');
+    expect(model.fragment).toBe(3);
+    expect(model.version).toBe(6);
+    expect(model.modelId).toBe('AF-P04637-2-F3');
+    expect(model.canonicalValue).toBe('AF-P04637-2-F3-model_v6');
+  });
+
+  it.each([
     'P69905',
     'AF-P69905',
     'AF-P69905-F0',
     'AF-P69905-F-1',
     'AF-NOTONE-F1',
-    'AF-P69905-F1-model_v4',
+    'AF-P69905-F1-model_v0',
+    'AF-P69905-F1-model_v9007199254740992',
+    'AF-P69905-F1-model_v4.html',
+    'AF-P69905-0-F1',
+    'AF-P69905-2-F1-model_v',
   ])('rejects invalid AlphaFold ID syntax: %s', (input) => {
     expect(AlphaFoldIdentifier.parse(input)).toBeNull();
   });
@@ -126,6 +147,9 @@ describe('parseStructureIdentifier', () => {
     ['AF-P69905-F1', 'alphafold', 'AF-P69905-F1'],
     ['PDB: 1ABC', 'pdb', '1abc'],
     ['UniProt accession: p69905', 'uniprot', 'P69905'],
+    ['UniProt: p04637-2', 'uniprot', 'P04637-2'],
+    ['AlphaFold: af-p04637-2-f1', 'alphafold', 'AF-P04637-2-F1'],
+    ['AF-P04637-2-F1-model_v6.cif', 'alphafold', 'AF-P04637-2-F1-model_v6'],
     ['AlphaFold ID: af-p69905-f1', 'alphafold', 'AF-P69905-F1'],
   ] as const)('detects %s as %s', (input, type, canonicalValue) => {
     const identifier = parseStructureIdentifier(input);

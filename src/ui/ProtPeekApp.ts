@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { chainTargetName, type ChainTarget } from '../structures/chainTarget';
 import { browser } from 'wxt/browser';
 
 import {
@@ -41,6 +42,11 @@ type Loader = (signal: AbortSignal) => Promise<LoadedStructureData>;
 type PanelSection = 'open' | 'page';
 
 interface ProtPeekAppOptions {
+  scanArticle?: (
+    tabId: number, windowId: number, isCurrent: () => boolean,
+  ) => Promise<ScanPayload | undefined>;
+  scanPdfFile?: (file: File, isCurrent: () => boolean) => Promise<ScanPayload>;
+  onScanInvalidated?: () => void;
   sharePageUrl?: string;
   openSharePage?: () => void;
   saveStructure?: (exported: StructureExport) => Promise<void>;
@@ -55,7 +61,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   network: 'The structure service is unavailable',
   'not-found': 'Structure not found',
   'unsupported-file': 'Unsupported structure file',
-  'webgl-unavailable': 'WebGL is unavailable',
+  'webgl-unavailable': 'WebGL is unavailable. Check hardware acceleration and restart the application',
 };
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
@@ -96,6 +102,8 @@ export class ProtPeekApp {
   readonly #pageResultsHeading = element('div', {
     className: 'page-section-title results-heading',
   });
+  readonly #pageSource = element('div', { className: 'page-section-title', text: 'THIS PAGE' });
+  readonly #viewerSource = element('span', { className: 'viewer-detected-label', text: 'THIS PAGE' });
   readonly #pageScanButton = button('↻', {
     className: 'scan-button',
     title: 'Scan this page again',
@@ -120,18 +128,19 @@ export class ProtPeekApp {
   readonly #errorBox = element('div', { className: 'error-box' });
   readonly #errorText = element('span');
   readonly #retryButton = button('Retry', { className: 'text-button' });
+  readonly #keepButton = button('Keep current', { className: 'text-button keep-button' });
   readonly #cancelButton = button('Cancel', { className: 'text-button' });
   readonly #resetButton = actionIcon(
     'Reset view', 'viewer-button reset-view-button',
     ['M3 11a9 9 0 1 1 2.7 7.3', 'M3 5v6h6', 'M9 12h6', 'M12 9v6'],
   );
   readonly #downloadButton = actionIcon(
-    'Download structure file as PDBx/mmCIF',
+    'Export visible structure as PDBx/mmCIF',
     'viewer-button download-button',
     ['M12 3v11', 'M7 10l5 5 5-5', 'M5 18v3h14v-3'],
   );
   readonly #imageButton = actionIcon(
-    'Download current view as PNG',
+    'Export current view as PNG',
     'viewer-button image-button',
     ['M4 7h4l1.5-2h5L16 7h4v12H4z', 'M12 10a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z'],
   );
@@ -185,11 +194,16 @@ export class ProtPeekApp {
     }
   };
   #activeArticleTabId: number | undefined;
+  #articleScanGeneration = 0;
+  #localPdfName: string | undefined;
   #activeIdentifierKey: string | undefined;
   #dragDepth = 0;
-  #hasStructure = false;
+  #activeLabel: string | undefined;
+  #loading = false;
+  #contextLost = false;
+  #exporting = false;
   #activeSection: PanelSection = 'page';
-  #lastLoad: (() => Promise<void>) | undefined;
+  #lastLoad: { label: string; retry: () => Promise<void> } | undefined;
   #loadGeneration = 0;
   #viewerActionGeneration = 0;
   #viewerActionQueue: Promise<void> = Promise.resolve();
@@ -217,15 +231,31 @@ export class ProtPeekApp {
     }
     this.#backgroundPreference = new ViewerBackgroundPreference(browser.storage.local);
     this.#viewer = new LazyStructureViewer(this.#viewerHost, {
-      onContextLost: () => this.#showError('WebGL context was lost. Waiting for recovery…', false),
-      onContextRestored: () => this.#clearError(),
+      onContextLost: () => {
+        if (this.#disposed || this.#contextLost) return;
+        this.#contextLost = true;
+        this.#setExpanded(false);
+        this.#cancelTask();
+        this.#stopAutoRotate();
+        this.#showError('WebGL context lost. If it does not recover, reopen ProtPeek.', false);
+      },
+      onContextRestored: () => {
+        if (this.#disposed || !this.#contextLost) return;
+        this.#contextLost = false;
+        if (this.#lastLoad) this.#showLoadFailure('Opening was interrupted');
+        else this.#clearError();
+        this.#syncControls();
+      },
       onHover: (residue) => {
+        if (this.#loading || this.#contextLost || !this.#activeLabel) return;
         this.#hoverLabel.textContent = residue === null
           ? ''
           : `Chain ${residue.chainId} · ${residue.compId} ${residue.number}${residue.insertionCode}`;
         setHidden(this.#hoverLabel, residue === null);
       },
-      onSelection: (residue) => this.#panel.highlightResidue(residue),
+      onSelection: (residue) => {
+        if (this.#activeLabel && !this.#lastLoad && !this.#contextLost) this.#panel.highlightResidue(residue);
+      },
     });
     this.#panel = new StructurePanel({
       onBackground: (background) => this.#setBackground(background),
@@ -273,14 +303,43 @@ export class ProtPeekApp {
     }
   }
 
+  get activeArticleTabId(): number | undefined { return this.#activeArticleTabId; }
+
+  /** Includes completed scans so DOM mutations cannot displace an explicitly chosen PDF. */
+  get readingLocalPdf(): boolean { return this.#localPdfName !== undefined; }
+
+  #invalidateScan(): void {
+    this.#articleScanGeneration++;
+    this.#localPdfName = undefined;
+    this.#options.onScanInvalidated?.();
+  }
+
   /** Clears cross-tab detections and rejects late scan results from the old tab. */
-  activateArticleTab(tabId: number): void {
-    if (this.#activeArticleTabId === tabId) return;
+  activateArticleTab(tabId: number, navigation = false): void {
+    if (this.#disposed || (!navigation && this.#activeArticleTabId === tabId)) return;
+    this.#invalidateScan();
     this.#activeArticleTabId = tabId;
+    this.#resetArticleResults();
+  }
+
+  #resetArticleResults(): void {
+    const pdf = this.#localPdfName;
+    this.#pageView.classList.toggle('is-local-pdf', this.readingLocalPdf);
+    this.#pageView.classList.remove('is-dragover');
+    this.#pageTab.classList.remove('is-dragover');
+    this.#pageView.scrollTop = 0;
+    this.#pageSource.textContent = pdf ?? 'THIS PAGE';
+    this.#pageSource.title = pdf ?? '';
+    this.#viewerSource.textContent = pdf ? 'PDF' : 'THIS PAGE';
+    this.#viewerSource.title = pdf ?? '';
+    this.#viewerDetectedBar.setAttribute('aria-label', pdf
+      ? `Identifiers detected in ${pdf}` : 'Identifiers detected on this page');
+    this.#setScanBusy(this.readingLocalPdf);
     this.#setStructureCount(0);
+    this.#pageResultsHeading.textContent = '';
     this.#pageResults.replaceChildren(this.#pageResultsHeading);
     this.#viewerDetectedItems.replaceChildren();
-    this.#pageStatus.textContent = 'Scanning this page…';
+    this.#pageStatus.textContent = pdf ? 'Scanning PDF…' : 'Scanning this page…';
     setHidden(this.#pageHero, false);
     setHidden(this.#pageResults, true);
     setHidden(this.#viewerDetectedBar, true);
@@ -289,6 +348,10 @@ export class ProtPeekApp {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#invalidateScan();
+    this.#loadGeneration++;
+    this.#viewerActionGeneration++;
+    this.#lastLoad = undefined;
     this.#setExpanded(false);
     document.removeEventListener('keydown', this.#onViewerKeyDown);
     this.#coordinator.cancel();
@@ -319,7 +382,7 @@ export class ProtPeekApp {
       ]),
       element('p', {
         className: 'page-subtitle',
-        text: "Find protein structures mentioned on the page you're reading.",
+        text: 'Find PDB, UniProt and AlphaFold identifiers on this page.',
       }),
       this.#pageStatus,
     );
@@ -335,11 +398,9 @@ export class ProtPeekApp {
     this.#pageView.id = 'page-panel';
     this.#pageView.setAttribute('role', 'tabpanel');
     this.#pageView.setAttribute('aria-labelledby', 'page-tab');
+    const heading = element('div', { className: 'page-heading' }, [this.#pageSource]);
     this.#pageView.append(
-      element('div', { className: 'page-heading' }, [
-        element('div', { className: 'page-section-title', text: 'THIS PAGE' }),
-        this.#pageScanButton,
-      ]),
+      heading,
       this.#pageHero,
       this.#pageResults,
     );
@@ -395,17 +456,19 @@ export class ProtPeekApp {
     this.#status.setAttribute('role', 'status');
     this.#status.setAttribute('aria-live', 'polite');
     this.#errorBox.setAttribute('role', 'alert');
-    this.#retryButton.addEventListener('click', () => void this.#lastLoad?.());
-    this.#errorBox.append(this.#errorText, this.#retryButton);
+    this.#retryButton.addEventListener('click', () => void this.#lastLoad?.retry());
+    this.#keepButton.addEventListener('click', () => {
+      if (!this.#activeLabel || this.#loading || this.#contextLost) return;
+      this.#lastLoad = undefined;
+      this.#clearError();
+      this.#syncControls();
+    });
+    this.#errorBox.append(this.#errorText, this.#retryButton, this.#keepButton);
     this.#cancelButton.addEventListener('click', () => this.#cancelTask());
     this.#resetButton.addEventListener('click', () => {
       this.#panel.resetViewState();
       this.#resetView();
     });
-    this.#downloadButton.setAttribute(
-      'aria-label',
-      'Download structure file as PDBx/mmCIF',
-    );
     this.#downloadButton.addEventListener('click', () => {
       void this.#downloadStructure();
     });
@@ -459,10 +522,10 @@ export class ProtPeekApp {
 
     this.#viewerDetectedBar.setAttribute(
       'aria-label',
-      'Structures detected on this page',
+      'Identifiers detected on this page',
     );
     this.#viewerDetectedBar.append(
-      element('span', { className: 'viewer-detected-label', text: 'THIS PAGE' }),
+      this.#viewerSource,
       this.#viewerDetectedItems,
       this.#viewerScanButton,
     );
@@ -506,6 +569,8 @@ export class ProtPeekApp {
       this.#options.notice,
       this.#footer,
     ]);
+    if (this.#options.scanPdfFile) this.#addPdfPicker(heading, shell);
+    heading.append(this.#pageScanButton);
     this.#root.replaceChildren(shell);
     this.#showSection('page');
   }
@@ -540,24 +605,45 @@ export class ProtPeekApp {
     requestAnimationFrame(() => this.#viewer.resize());
   }
 
-  #setNavigationBusy(busy: boolean): void {
+  #syncControls(): void {
+    const hasModel = this.#activeLabel !== undefined;
+    const blocked = this.#loading || this.#contextLost || this.#lastLoad !== undefined;
     for (const tab of [this.#pageTab, this.#openTab, this.#viewStructureButton]) {
-      tab.setAttribute('aria-busy', String(busy));
+      tab.setAttribute('aria-busy', String(this.#loading));
     }
-    this.#pageTab.disabled = busy;
-    this.#openTab.disabled = busy;
-    this.#viewStructureButton.disabled = busy || !this.#hasStructure;
-    this.#autoRotateButton.disabled = busy || !this.#hasStructure;
-    this.#expandButton.disabled = busy || !this.#hasStructure;
+    this.#pageTab.disabled = this.#loading;
+    this.#openTab.disabled = this.#loading;
+    this.#viewStructureButton.disabled = this.#loading || !hasModel;
+    this.#viewStructureButton.title = hasModel ? `Showing ${this.#activeLabel}` : '';
+    this.#viewerFrame.setAttribute('aria-label', hasModel
+      ? `Protein structure viewer, ${this.#activeLabel}` : 'Protein structure viewer');
+    this.#panel.setBusy(blocked || this.#expanded);
+    this.#viewerHost.inert = blocked;
+    // Keep the canvas dimensions for Mol* even when an incomplete render must be hidden.
+    this.#viewerHost.style.visibility = !hasModel && !this.#loading ? 'hidden' : '';
+    for (const action of [this.#resetButton, this.#autoRotateButton, this.#expandButton,
+      this.#downloadButton, this.#imageButton]) {
+      setHidden(action, !hasModel);
+      action.disabled = blocked || !hasModel;
+    }
+    this.#syncExports();
+  }
+
+  #syncExports(): void {
+    const blocked = this.#exporting || this.#loading || this.#contextLost ||
+      !this.#activeLabel || this.#lastLoad !== undefined;
+    this.#downloadButton.disabled = blocked;
+    this.#imageButton.disabled = blocked;
   }
 
   #setStructureCount(count: number): void {
     this.#structureCount.textContent = String(count);
-    this.#structureCount.setAttribute('aria-label', `${count} structures found`);
+    this.#structureCount.setAttribute('aria-label', `${count} ${count === 1 ? 'identifier' : 'identifiers'} detected`);
     setHidden(this.#structureCount, count === 0);
   }
 
   #stopAutoRotate(): void {
+    if (!this.#activeLabel && !this.#autoRotate) return;
     this.#autoRotate = false;
     this.#autoRotateButton.setAttribute('aria-pressed', 'false');
     // Share the action queue so a pending enable cannot run after this stop.
@@ -656,7 +742,7 @@ export class ProtPeekApp {
     this.#storageListener = (changes, areaName) => {
       if (areaName !== 'session' || this.#windowId === undefined) return;
       const scan = changes[scanStorageKey(this.#windowId)]?.newValue;
-      if (this.#isScanPayload(scan)) this.#renderArticleStructures(scan);
+      if (!this.readingLocalPdf && !this.#options.scanArticle && this.#isScanPayload(scan)) this.#renderArticleStructures(scan);
       const load = changes[loadStorageKey(this.#windowId)]?.newValue;
       if (this.#isLoadPayload(load)) {
         void this.#consumeLoadPayload(load);
@@ -679,50 +765,159 @@ export class ProtPeekApp {
       .catch((error: unknown) => logger.warn('Could not save the viewer background preference', error));
   }
 
-  async #refreshPageScan(): Promise<void> {
-    if (this.#windowId === undefined || this.#pageScanButton.disabled) return;
-    this.#setScanBusy(true);
-    if (this.#pageResults.hidden) {
-      this.#pageStatus.textContent = 'Scanning this page…';
-    }
-    try {
-      const [activeTab] = await browser.tabs.query({
-        active: true,
-        windowId: this.#windowId,
+  #addPdfPicker(heading: HTMLElement, shell: HTMLElement): void {
+    const open = button('Open PDF', {
+      className: 'header-action open-pdf-button',
+      title: 'Choose a PDF or drop it on the Article tab',
+    });
+    const input = element('input', { className: 'pdf-file-input' });
+    input.type = 'file';
+    input.accept = '.pdf,application/pdf';
+    input.hidden = true;
+    open.addEventListener('click', () => input.click());
+    input.addEventListener('change', () => {
+      const file = input.files?.[0];
+      input.value = '';
+      if (file) void this.#scanLocalPdf(file);
+    });
+    heading.append(open);
+    shell.append(input);
+    for (const target of [this.#pageView, this.#pageTab]) {
+      target.addEventListener('dragover', (event) => {
+        if (!event.dataTransfer?.types.includes('Files')) return;
+        event.preventDefault();
+        if (this.#pageTab.disabled) return;
+        event.dataTransfer.dropEffect = 'copy';
+        target.classList.add('is-dragover');
       });
-      if (activeTab?.id === undefined) {
-        throw new Error('No active tab is available');
-      }
-      this.activateArticleTab(activeTab.id);
-      const response: unknown = await browser.runtime.sendMessage(
-        sidePanelTabActivatedMessage(activeTab.id, this.#windowId),
-      );
-      if (
-        typeof response !== 'object' ||
-        response === null ||
-        (response as { refreshed?: unknown }).refreshed !== true
-      ) {
-        throw new Error('The active tab could not be scanned');
-      }
-    } catch (error) {
-      if (this.#pageResults.hidden) {
-        this.#pageStatus.textContent = 'This page could not be scanned.';
-      }
-      logger.warn('Could not rescan the active page', error);
-    } finally {
-      this.#setScanBusy(false);
+      target.addEventListener('dragleave', (event) => {
+        if (!event.relatedTarget || !target.contains(event.relatedTarget as Node)) {
+          target.classList.remove('is-dragover');
+        }
+      });
+      target.addEventListener('drop', (event) => {
+        event.preventDefault();
+        target.classList.remove('is-dragover');
+        const file = event.dataTransfer?.files[0];
+        if (!file || this.#pageTab.disabled || this.#disposed) return;
+        if (this.#pageView.hidden) this.#showSection('page');
+        void this.#scanLocalPdf(file);
+      });
     }
   }
 
+  async #scanLocalPdf(file: File): Promise<void> {
+    if (!this.#options.scanPdfFile || this.#disposed) return;
+    this.#invalidateScan();
+    const generation = this.#articleScanGeneration;
+    const isCurrent = () => !this.#disposed && generation === this.#articleScanGeneration;
+    this.#localPdfName = file.name || 'Local PDF';
+    this.#resetArticleResults();
+    try {
+      if (!/\.pdf$/i.test(file.name) && file.type !== 'application/pdf') {
+        this.#pageStatus.textContent = 'Choose a PDF file.';
+        return;
+      }
+      if (!file.size) {
+        this.#pageStatus.textContent = 'This PDF is empty.';
+        return;
+      }
+      if (this.#activeArticleTabId === undefined) {
+        const [tab] = await browser.tabs.query({ active: true, windowId: this.#windowId });
+        if (!isCurrent()) return;
+        if (tab?.id === undefined) {
+          this.#pageStatus.textContent = 'No active tab. Reopen the PDF in an active tab.';
+          return;
+        }
+        this.#activeArticleTabId = tab.id;
+      }
+      const tabId = this.#activeArticleTabId;
+      const payload = await this.#options.scanPdfFile(file, isCurrent);
+      if (isCurrent()) this.#renderArticleStructures({ ...payload, tabId });
+    } catch {
+      if (isCurrent()) this.#pageStatus.textContent = 'Could not read this PDF. Try another file.';
+    } finally {
+      if (isCurrent()) this.#setScanBusy(false);
+    }
+  }
+
+  async #refreshPageScan(): Promise<void> {
+    if (this.#disposed || this.#windowId === undefined || this.#pageScanButton.disabled) return;
+    if (this.readingLocalPdf) {
+      this.#invalidateScan();
+      this.#resetArticleResults();
+    }
+    const generation = this.#articleScanGeneration;
+    this.#setScanBusy(true);
+    try {
+      const [activeTab] = await browser.tabs.query({ active: true, windowId: this.#windowId });
+      if (this.#disposed || generation !== this.#articleScanGeneration) return;
+      if (activeTab?.id === undefined) throw new Error('No active tab is available');
+      await this.refreshArticleTab(activeTab.id, this.#windowId, true);
+    } catch (error) {
+      if (this.#disposed || generation !== this.#articleScanGeneration) return;
+      this.#setScanBusy(false);
+      this.#showScanError(error);
+    }
+  }
+
+  /** Only the latest request for this visit can update the panel, including A → B → A. */
+  async refreshArticleTab(tabId: number, windowId: number, manual = false): Promise<void> {
+    if (this.#disposed || (this.#windowId !== undefined && windowId !== this.#windowId)) return;
+    if (this.#activeArticleTabId !== tabId) {
+      this.activateArticleTab(tabId);
+    } else {
+      const local = this.readingLocalPdf;
+      if (local && !manual) return;
+      this.#invalidateScan();
+      if (local) this.#resetArticleResults();
+    }
+    const generation = this.#articleScanGeneration;
+    if (manual) {
+      this.#setScanBusy(true);
+      if (this.#pageResults.hidden) this.#pageStatus.textContent = 'Scanning this page…';
+    }
+    const isCurrent = () => !this.#disposed && generation === this.#articleScanGeneration;
+    try {
+      if (this.#options.scanArticle) {
+        // Browsers need the result even when identical data would produce
+        // no storage event. The panel owns both the request and its lifetime.
+        const payload = await this.#options.scanArticle(tabId, windowId, isCurrent);
+        if (!isCurrent()) return;
+        if (payload?.tabId !== tabId) throw new Error('Unexpected article scan response');
+        this.#renderArticleStructures(payload);
+      } else {
+        // Zotero delivers its snapshot through the in-memory storage shim.
+        const response: unknown = await browser.runtime.sendMessage(
+          sidePanelTabActivatedMessage(tabId, windowId),
+        );
+        if (typeof response !== 'object' || response === null ||
+          !('refreshed' in response) || response.refreshed !== true) {
+          throw new Error('The active tab could not be scanned');
+        }
+      }
+    } catch (error) {
+      if (isCurrent()) this.#showScanError(error);
+    } finally {
+      if (isCurrent()) this.#setScanBusy(false);
+    }
+  }
+
+  #showScanError(error: unknown): void {
+    if (this.#pageResults.hidden) this.#pageStatus.textContent = 'This page could not be scanned.';
+    logger.warn('Could not rescan the active page', error);
+  }
+
   #setScanBusy(busy: boolean): void {
+    const label = this.readingLocalPdf ? 'Scan the current page instead'
+      : busy ? 'Scanning this page…' : 'Scan this page again';
+    this.#pageResults.setAttribute('aria-busy', String(busy));
     for (const scanButton of [this.#pageScanButton, this.#viewerScanButton]) {
-      scanButton.disabled = busy;
-      scanButton.classList.toggle('is-scanning', busy);
-      scanButton.title = busy ? 'Scanning this page…' : 'Scan this page again';
-      scanButton.setAttribute(
-        'aria-label',
-        busy ? 'Scanning this page' : 'Scan this page again',
-      );
+      // The refresh action is also the way to leave a running local scan.
+      scanButton.disabled = busy && !this.readingLocalPdf;
+      scanButton.classList.toggle('is-scanning', scanButton.disabled);
+      scanButton.title = label;
+      scanButton.setAttribute('aria-label', label);
     }
   }
 
@@ -741,7 +936,7 @@ export class ProtPeekApp {
         ? (signal) => loadRcsbStructure(identifier.canonicalValue, signal)
         : (signal) => loadAlphaFoldStructure(identifier.canonicalValue, signal);
     await this.#beginLoad(
-      `Loading ${identifier.displayValue}…`,
+      identifier.displayValue,
       loader,
       `${identifier.type}:${identifier.canonicalValue}`,
     );
@@ -749,7 +944,7 @@ export class ProtPeekApp {
 
   async #loadFile(file: File): Promise<void> {
     this.#openError.textContent = '';
-    await this.#beginLoad(`Loading ${file.name}…`, (signal) =>
+    await this.#beginLoad(file.name, (signal) =>
       loadLocalStructure(file, signal),
     );
   }
@@ -759,22 +954,25 @@ export class ProtPeekApp {
     loader: Loader,
     identifierKey?: string,
   ): Promise<void> {
+    if (this.#disposed) return;
+    if (this.#contextLost) {
+      this.#showViewer();
+      return;
+    }
     const generation = ++this.#loadGeneration;
     this.#viewerActionGeneration += 1;
     this.#stopAutoRotate();
     this.#setExpanded(false);
-    const replacing = this.#hasStructure;
+    const replacing = this.#activeLabel !== undefined;
     const totalStartedAt = performance.now();
-    this.#lastLoad = () => this.#beginLoad(label, loader, identifierKey);
+    this.#lastLoad = { label, retry: () => this.#beginLoad(label, loader, identifierKey) };
+    this.#loading = true;
     this.#clearError();
-    this.#status.textContent = label;
+    this.#status.textContent = `Loading ${label}…`;
     this.#showViewer();
-    this.#setNavigationBusy(true);
-    this.#panel.setBusy(true);
+    this.#syncControls();
+    setHidden(this.#hoverLabel, true);
     setHidden(this.#cancelButton, false);
-    this.#downloadButton.disabled = true;
-    this.#imageButton.disabled = true;
-    this.#resetButton.disabled = true;
     void this.#viewer
       .withViewer((viewer) => viewer.cancelCurrentTask())
       .catch((error: unknown) => logger.warn('Could not cancel the previous viewer task', error));
@@ -789,19 +987,24 @@ export class ProtPeekApp {
         const [, { acquisitionMs, loaded }] = await Promise.all([
           this.#viewer.prepare(),
           acquisition,
-        ]);
+        ]).catch((error: unknown) => {
+          // A failed WebGL initialization must also stop the pending download.
+          if (!signal.aborted) this.#coordinator.cancel();
+          throw error;
+        });
         await this.#viewerActionQueue;
         if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+        // Mol* clears the previous scene at the start of load. Only acquisition
+        // failures before this point can safely offer to keep the current model.
+        this.#activeLabel = undefined;
+        this.#activeIdentifierKey = undefined;
+        this.#syncDetectedActiveState();
         this.#panel.clear();
-        this.#hasStructure = false;
-        setHidden(this.#resetButton, true);
-        setHidden(this.#downloadButton, true);
-        setHidden(this.#imageButton, true);
-        setHidden(this.#autoRotateButton, true);
-        setHidden(this.#expandButton, true);
+        this.#syncControls();
         const viewerResult = await this.#viewer.load(loaded);
         return {
           ...viewerResult,
+          label: loaded.label,
           timings: {
             ...viewerResult.timings,
             acquisitionMs,
@@ -811,39 +1014,34 @@ export class ProtPeekApp {
       });
       if (generation !== this.#loadGeneration) return;
       this.#panel.setMetadata(result.metadata);
-      this.#hasStructure = true;
+      this.#activeLabel = result.label;
       this.#activeIdentifierKey = identifierKey;
       this.#syncDetectedActiveState();
-      this.#status.textContent = '';
-      setHidden(this.#resetButton, false);
-      setHidden(this.#downloadButton, false);
-      setHidden(this.#imageButton, false);
-      setHidden(this.#autoRotateButton, false);
-      setHidden(this.#expandButton, false);
       this.#lastLoad = undefined;
       this.#options.onStructureLoaded?.();
-      this.#recordPerformance(
-        label,
-        result.metadata.atomCount,
-        replacing,
-        result.timings,
-      );
+      this.#recordPerformance(label, result.metadata.atomCount, replacing, result.timings);
     } catch (error) {
       if (generation !== this.#loadGeneration) return;
       const loadError = toStructureLoadError(error);
-      if (loadError.code !== 'aborted') {
-        this.#showError(ERROR_MESSAGES[loadError.code] ?? 'The structure could not be opened');
+      if (loadError.code === 'aborted') {
+        this.#lastLoad = undefined;
+        if (!this.#activeLabel) this.#showSection(this.#activeSection);
+      } else {
+        this.#showLoadFailure(ERROR_MESSAGES[loadError.code] ?? 'The structure could not be opened');
       }
     } finally {
       if (generation === this.#loadGeneration) {
+        this.#loading = false;
+        this.#status.textContent = '';
         setHidden(this.#cancelButton, true);
-        this.#panel.setBusy(false);
-        this.#downloadButton.disabled = !this.#hasStructure;
-        this.#imageButton.disabled = !this.#hasStructure;
-        this.#resetButton.disabled = !this.#hasStructure;
-        this.#setNavigationBusy(false);
+        this.#syncControls();
       }
     }
+  }
+
+  #showLoadFailure(message: string): void {
+    const current = this.#activeLabel ? ` Still showing ${this.#activeLabel}.` : '';
+    this.#showError(`Could not open ${this.#lastLoad?.label ?? 'structure'}. ${message}.${current}`);
   }
 
   #cancelTask(): void {
@@ -853,14 +1051,13 @@ export class ProtPeekApp {
     void this.#viewer
       .withViewer((viewer) => viewer.cancelCurrentTask())
       .catch((error: unknown) => logger.warn('Could not cancel the viewer task', error));
+    this.#loading = false;
+    if (!this.#contextLost) this.#lastLoad = undefined;
     this.#status.textContent = '';
-    this.#panel.setBusy(false);
+    setHidden(this.#hoverLabel, true);
     setHidden(this.#cancelButton, true);
-    this.#downloadButton.disabled = !this.#hasStructure;
-    this.#imageButton.disabled = !this.#hasStructure;
-    this.#resetButton.disabled = !this.#hasStructure;
-    this.#setNavigationBusy(false);
-    if (!this.#hasStructure) this.#showSection(this.#activeSection);
+    this.#syncControls();
+    if (!this.#contextLost && !this.#activeLabel) this.#showSection(this.#activeSection);
   }
 
   #select(selection: ViewerSelection, focus: boolean): void {
@@ -890,11 +1087,12 @@ export class ProtPeekApp {
     );
   }
 
-  async #chainVisible(chainId: string, visible: boolean): Promise<boolean> {
+  async #chainVisible(chain: ChainTarget, visible: boolean): Promise<boolean> {
+    const chainId = chainTargetName(chain);
     return await this.#runViewerAction(
       visible ? `Showing chain ${chainId}…` : `Hiding chain ${chainId}…`,
       `Chain ${chainId} visibility could not be changed`,
-      (viewer) => viewer.setChainVisible(chainId, visible),
+      (viewer) => viewer.setChainVisible(chain, visible),
     );
   }
 
@@ -931,7 +1129,7 @@ export class ProtPeekApp {
         (viewer) => viewer.setRepresentation(representation),
       );
     } finally {
-      if (isSurface) {
+      if (isSurface && !this.#loading) {
         setHidden(this.#cancelButton, true);
       }
     }
@@ -964,8 +1162,11 @@ export class ProtPeekApp {
   }
 
   async #downloadStructure(): Promise<void> {
-    if (!this.#hasStructure || this.#downloadButton.disabled) return;
-    this.#downloadButton.disabled = true;
+    if (!this.#activeLabel || this.#downloadButton.disabled || this.#disposed) return;
+    const generation = this.#viewerActionGeneration;
+    this.#clearError();
+    this.#exporting = true;
+    this.#syncExports();
     let exported: StructureExport | undefined;
     try {
       const completed = await this.#runViewerAction(
@@ -973,16 +1174,12 @@ export class ProtPeekApp {
         'The structure could not be downloaded',
         async (viewer) => {
           await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-          exported = viewer.exportCurrentStructure();
+          if (generation === this.#viewerActionGeneration) exported = viewer.exportCurrentStructure();
         },
       );
-      if (!completed || exported === undefined) return;
+      if (!completed || exported === undefined || generation !== this.#viewerActionGeneration) return;
       if (this.#options.saveStructure !== undefined) {
-        try { await this.#options.saveStructure(exported); }
-        catch (error: unknown) {
-          this.#showError('The structure could not be saved', false);
-          logger.warn('Could not save the structure through the host', error);
-        }
+        await this.#options.saveStructure(exported);
         return;
       }
 
@@ -1000,14 +1197,21 @@ export class ProtPeekApp {
         anchor.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 0);
       }
+    } catch (error: unknown) {
+      if (generation === this.#viewerActionGeneration) this.#showError('The structure could not be saved', false);
+      logger.warn('Could not save the structure', error);
     } finally {
-      this.#downloadButton.disabled = !this.#hasStructure;
+      this.#exporting = false;
+      this.#syncExports();
     }
   }
 
   async #downloadImage(): Promise<void> {
-    if (!this.#hasStructure || this.#imageButton.disabled) return;
-    this.#imageButton.disabled = true;
+    if (!this.#activeLabel || this.#imageButton.disabled || this.#disposed) return;
+    const generation = this.#viewerActionGeneration;
+    this.#clearError();
+    this.#exporting = true;
+    this.#syncExports();
     let exported: StructureImageExport | undefined;
     try {
       const completed = await this.#runViewerAction(
@@ -1017,13 +1221,9 @@ export class ProtPeekApp {
           exported = await viewer.exportCurrentImage();
         },
       );
-      if (!completed || exported === undefined) return;
+      if (!completed || exported === undefined || generation !== this.#viewerActionGeneration) return;
       if (this.#options.saveImage !== undefined) {
-        try { await this.#options.saveImage(exported); }
-        catch (error: unknown) {
-          this.#showError('The image could not be saved', false);
-          logger.warn('Could not save the image through the host', error);
-        }
+        await this.#options.saveImage(exported);
         return;
       }
 
@@ -1037,8 +1237,12 @@ export class ProtPeekApp {
       } finally {
         anchor.remove();
       }
+    } catch (error: unknown) {
+      if (generation === this.#viewerActionGeneration) this.#showError('The image could not be saved', false);
+      logger.warn('Could not save the image', error);
     } finally {
-      this.#imageButton.disabled = !this.#hasStructure;
+      this.#exporting = false;
+      this.#syncExports();
     }
   }
 
@@ -1058,15 +1262,16 @@ export class ProtPeekApp {
     this.#viewerActionQueue = task.catch(() => undefined);
     try {
       await task;
-      return true;
+      return generation === this.#viewerActionGeneration;
     } catch (error) {
+      if (generation !== this.#viewerActionGeneration || this.#contextLost || this.#lastLoad) return false;
       if (!(error instanceof StructureLoadError && error.code === 'aborted')) {
         this.#showError(errorMessage, false);
         logger.warn(errorMessage, error);
       }
       return false;
     } finally {
-      if (status !== undefined && this.#status.textContent === status) {
+      if (generation === this.#viewerActionGeneration && status !== undefined && this.#status.textContent === status) {
         this.#status.textContent = '';
       }
     }
@@ -1075,6 +1280,7 @@ export class ProtPeekApp {
   #showError(message: string, retry = true): void {
     this.#errorText.textContent = message;
     setHidden(this.#retryButton, !retry || this.#lastLoad === undefined);
+    setHidden(this.#keepButton, !retry || !this.#lastLoad || !this.#activeLabel);
     setHidden(this.#errorBox, false);
   }
 
@@ -1088,9 +1294,10 @@ export class ProtPeekApp {
     if (windowId === undefined) return;
     const scanKey = scanStorageKey(windowId);
     const loadKey = loadStorageKey(windowId);
-    const values = await browser.storage.session.get([scanKey, loadKey]);
+    const values = await browser.storage.session.get(this.#options.scanArticle ? [loadKey] : [scanKey, loadKey]);
+    if (this.#disposed) return;
     const scan = values[scanKey];
-    if (this.#isScanPayload(scan)) this.#renderArticleStructures(scan);
+    if (!this.readingLocalPdf && !this.#options.scanArticle && this.#isScanPayload(scan)) this.#renderArticleStructures(scan);
     const load = values[loadKey];
     if (this.#isLoadPayload(load)) await this.#consumeLoadPayload(load);
   }
@@ -1102,54 +1309,42 @@ export class ProtPeekApp {
     ) {
       return;
     }
-    const presentation = pageScanPresentation(
-      payload.structures.length,
-      payload.error,
-    );
+    // Derive both the visible label and the action from the same parsed identifier.
+    const identifiers = payload.error !== undefined ? [] : payload.structures.flatMap((structure) => {
+      const id = typeof structure?.id === 'string' ? parseStructureIdentifier(structure.id) : null;
+      return id && id.type === structure.type ? [id] : [];
+    });
+    const presentation = pageScanPresentation(identifiers.length, payload.error);
     this.#pageResults.replaceChildren(this.#pageResultsHeading);
     this.#viewerDetectedItems.replaceChildren();
     this.#pageResultsHeading.textContent = presentation.heading;
-    this.#setStructureCount(payload.structures.length);
-    for (const structure of payload.structures) {
-      const identifierKey = this.#identifierKey(structure.id);
+    this.#setStructureCount(identifiers.length);
+    for (const identifier of identifiers) {
+      const { displayValue, canonicalValue, type } = identifier;
       const result = button('', { className: 'scan-result' });
-      result.setAttribute('aria-label', `Open ${structure.displayId}`);
-      if (identifierKey !== undefined) {
-        result.dataset.identifierKey = identifierKey;
-      }
       result.append(
-        element('span', { className: 'result-id', text: structure.displayId }),
+        element('span', { className: 'result-id', text: displayValue }),
         element('span', { className: 'result-arrow', text: '›' }),
       );
-      result.addEventListener('click', () => void this.#loadIdentifier(structure.id));
-      this.#pageResults.append(result);
-
-      const viewerChip = button(structure.displayId, {
+      const viewerChip = button(displayValue, {
         className: 'viewer-detected-chip',
-        title: `Open ${structure.displayId}`,
+        title: `Open ${displayValue}`,
       });
-      viewerChip.setAttribute('aria-label', `Open ${structure.displayId}`);
-      if (identifierKey !== undefined) {
-        viewerChip.dataset.identifierKey = identifierKey;
+      for (const control of [result, viewerChip]) {
+        control.setAttribute('aria-label', `Open ${displayValue}`);
+        control.dataset.identifierKey = `${type}:${canonicalValue}`;
+        control.addEventListener('click', () => void this.#loadIdentifier(canonicalValue));
       }
-      viewerChip.addEventListener('click', () => {
-        void this.#loadIdentifier(structure.id);
-      });
+      this.#pageResults.append(result);
       this.#viewerDetectedItems.append(viewerChip);
     }
-    this.#pageStatus.textContent = presentation.status;
+    this.#pageStatus.textContent = this.readingLocalPdf && !identifiers.length && !payload.error
+      ? 'No identifiers detected in this PDF.' : presentation.status;
     setHidden(this.#pageHero, presentation.showResults);
     setHidden(this.#pageResults, !presentation.showResults);
-    setHidden(this.#viewerDetectedBar, payload.structures.length === 0);
+    setHidden(this.#viewerDetectedBar, !presentation.showResults);
     this.#syncDetectedActiveState();
     this.#setScanBusy(false);
-  }
-
-  #identifierKey(input: string): string | undefined {
-    const identifier = parseStructureIdentifier(input);
-    return identifier === null
-      ? undefined
-      : `${identifier.type}:${identifier.canonicalValue}`;
   }
 
   #syncDetectedActiveState(): void {

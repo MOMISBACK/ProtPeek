@@ -3,7 +3,7 @@ import type { ChainInfo } from '../structures/types';
 import type { ResolvedResidueTarget } from './resolveResidueSelection';
 
 export function residueTargetKey(residue: ResolvedResidueTarget): string {
-  return `${residue.chainId}:${residue.number}:${residue.insertionCode ?? ''}`;
+  return `${residue.chainId}:${residue.number}:${residue.insertionCode ?? ''}:${residue.labelId ?? ''}`;
 }
 
 /**

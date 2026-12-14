@@ -16,17 +16,17 @@ describe('Page scan presentation', () => {
     expect(pageScanPresentation(0)).toEqual({
       heading: '',
       showResults: false,
-      status: 'No structures found on this page.',
+      status: 'No identifiers detected on this page.',
     });
   });
 
   it('replaces the hero with a correctly pluralized result list', () => {
     expect(pageScanPresentation(1)).toMatchObject({
-      heading: '1 STRUCTURE FOUND',
+      heading: '1 IDENTIFIER DETECTED',
       showResults: true,
     });
     expect(pageScanPresentation(3)).toMatchObject({
-      heading: '3 STRUCTURES FOUND',
+      heading: '3 IDENTIFIERS DETECTED',
       showResults: true,
     });
   });

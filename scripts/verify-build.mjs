@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 
 const ROOT_DIR = resolve(import.meta.dirname, '..');
 const PACKAGE_VERSION = JSON.parse(
   readFileSync(resolve(ROOT_DIR, 'package.json'), 'utf8'),
 ).version;
 const STRICT_CSP =
-  "script-src 'self'; object-src 'self'; connect-src https://models.rcsb.org https://files.rcsb.org https://alphafold.ebi.ac.uk;";
+  "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' https: http:;";
 const ARTICLE_HOST_PERMISSIONS = ['http://*/*', 'https://*/*'];
 const ICONS = {
   16: 'icon-16.png',
@@ -120,6 +120,18 @@ for (const target of TARGETS) {
   const manifest = readManifest(target);
   if (manifest === null) continue;
 
+  const root = resolve(ROOT_DIR, dirname(target.manifestPath));
+  const workers = readdirSync(resolve(root, 'assets')).filter(name => /^pdf\.worker\.min-[\w-]+\.mjs$/.test(name));
+  const packagedWorker = workers[0];
+  const worker = readFileSync(resolve(ROOT_DIR, 'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs'));
+  if (workers.length !== 1 || !readFileSync(resolve(root, 'assets', packagedWorker)).equals(worker)) {
+    issues.push(target.name + ' must contain exactly the local, pinned PDF.js worker.');
+  }
+  const notices = readFileSync(resolve(root, 'THIRD_PARTY_NOTICES.txt'), 'utf8');
+  const pdfVersion = JSON.parse(readFileSync(resolve(ROOT_DIR, 'node_modules/pdfjs-dist/package.json'), 'utf8')).version;
+  if (!notices.includes('PDF.js ' + pdfVersion) || !notices.includes('Apache License')) {
+    issues.push(target.name + ' is missing its matching PDF.js notice.');
+  }
   checkEqual(target.name, 'manifest_version', manifest.manifest_version, 3);
   checkEqual(target.name, 'version', manifest.version, PACKAGE_VERSION);
   checkEqual(target.name, 'name', manifest.name, 'ProtPeek – Protein Structure Viewer');
@@ -175,7 +187,7 @@ for (const target of TARGETS) {
       'browser_specific_settings.gecko',
       manifest.browser_specific_settings?.gecko,
       {
-        data_collection_permissions: { required: ['searchTerms'] },
+        data_collection_permissions: { required: ['searchTerms', 'browsingActivity'] },
         id: 'protpeek@momisback.github.io',
         strict_min_version: '140.0',
       },
@@ -204,5 +216,5 @@ if (issues.length > 0) {
   );
   process.exitCode = 1;
 } else {
-  process.stdout.write('Verified Chrome and Firefox MV3 manifests.\n');
+  process.stdout.write('Verified Chrome and Firefox MV3 manifests, packaged PDF worker and notices.\n');
 }

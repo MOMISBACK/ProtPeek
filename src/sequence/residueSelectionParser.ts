@@ -69,7 +69,7 @@ function reference(
   return {
     number,
     ...(residueCode ? { residueCode: residueCode.toUpperCase() } : {}),
-    ...(insertionCode ? { insertionCode: insertionCode.toUpperCase() } : {}),
+    ...(insertionCode ? { insertionCode } : {}),
   };
 }
 

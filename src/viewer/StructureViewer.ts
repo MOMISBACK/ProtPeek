@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import type { ChainTarget } from '../structures/chainTarget';
 import type {
   LoadedStructureData,
   SelectedResidue,
@@ -18,17 +19,22 @@ export type ViewerBackground = 'white' | 'black';
 
 export interface ResidueTarget {
   chainId?: string;
+  labelId?: string;
   insertionCode?: string;
   number: number;
 }
 
 export interface LigandTarget {
-  chainId?: string;
+  /** A component chip selects all its ligand copies. A 3D pick identifies one. */
   compId: string;
+  chainId?: string;
+  labelId?: string;
+  number?: number;
+  insertionCode?: string;
 }
 
 export interface ViewerSelection {
-  chains?: string[];
+  chains?: ChainTarget[];
   ligands?: LigandTarget[];
   residues?: ResidueTarget[];
 }
@@ -66,7 +72,7 @@ export interface StructureViewer {
   resetCamera(): void;
   resize(): void;
   select(selection: ViewerSelection): void;
-  setChainVisible(chainId: string, visible: boolean): Promise<void>;
+  setChainVisible(chainId: ChainTarget, visible: boolean): Promise<void>;
   setColorMode(mode: StructureColorMode): Promise<void>;
   setRepresentation(representation: StructureRepresentation): Promise<void>;
   setSelectionRepresentation(

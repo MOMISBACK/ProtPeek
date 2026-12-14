@@ -44,7 +44,7 @@ export interface ChainInfo {
   residues: ResidueInfo[];
 }
 
-export type LigandKind = 'cofactor' | 'ion' | 'organic';
+export type LigandKind = 'cofactor' | 'ion' | 'other';
 
 export interface LigandInfo {
   chainIds: string[];
@@ -62,6 +62,9 @@ export interface StructureMetadata {
 }
 
 export interface SelectedResidue {
+  /** A 3D pick can refer to a ligand sharing its author's chain and residue number. */
+  labelId?: string;
+  isPolymer?: boolean;
   chainId: string;
   compId: string;
   insertionCode: string;

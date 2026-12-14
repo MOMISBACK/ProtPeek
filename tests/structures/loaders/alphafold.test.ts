@@ -5,6 +5,18 @@ import { loadAlphaFoldStructure } from '../../../src/structures/loaders/alphafol
 
 const origin = 'https://alphafold.ebi.ac.uk';
 
+function model(accession: string, fragment = 1) {
+  const modelEntityId = `AF-${accession}-F${fragment}`;
+  return {
+    modelEntityId,
+    uniprotAccession: accession,
+    latestVersion: 6,
+    allVersions: [5, 6],
+    bcifUrl: `${origin}/files/${modelEntityId}-model_v6.bcif`,
+    cifUrl: `${origin}/files/${modelEntityId}-model_v6.cif`,
+  };
+}
+
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
     headers: { 'content-type': 'application/json' },
@@ -13,6 +25,65 @@ function jsonResponse(payload: unknown, status = 200): Response {
 }
 
 describe('AlphaFold loader', () => {
+  it.each([
+    ['P04637-2', 'AF-P04637-2-F1'],
+    ['af-p04637-2-f1', 'AF-P04637-2-F1'],
+    ['AF-P04637-2-F1-model_v6.cif', 'AF-P04637-2-F1-model_v6'],
+  ])('keeps the exact isoform and release of %s through format fallback', async (input, id) => {
+    const isoform = model('P04637-2');
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse([model('P04637'), model('P04637-2', 2), isoform]))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response('data_isoform'));
+    await expect(loadAlphaFoldStructure(input, new AbortController().signal, fetcher))
+      .resolves.toMatchObject({ label: id, source: { id }, data: 'data_isoform' });
+    expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+      `${origin}/api/prediction/P04637-2`, isoform.bcifUrl, isoform.cifUrl,
+    ]);
+  });
+
+  it('does not open a canonical sequence when the requested isoform is absent', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse([model('P04637'), model('P04637-3')]));
+    await expect(loadAlphaFoldStructure('P04637-2', new AbortController().signal, fetcher))
+      .rejects.toMatchObject({ code: 'invalid-file' });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('does not silently upgrade an archived version without a matching download URL', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse([model('P04637-2')]));
+    await expect(loadAlphaFoldStructure('AF-P04637-2-F1-model_v5', new AbortController().signal, fetcher))
+      .rejects.toMatchObject({ code: 'not-found' });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    'AF-P04637-F1-model_v6',
+    'AF-P04637-3-F1-model_v6',
+    'AF-P04637-2-F2-model_v6',
+    'AF-P04637-2-F1-model_v5',
+    'unknown',
+  ])('does not use a conflicting or unverifiable file %s for a pinned model', async file => {
+    const prediction = model('P04637-2');
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse([{
+        ...prediction, bcifUrl: `${origin}/files/${file}.bcif`,
+      }]))
+      .mockResolvedValueOnce(new Response('data_isoform'));
+    await expect(loadAlphaFoldStructure('AF-P04637-2-F1-model_v6', new AbortController().signal, fetcher))
+      .resolves.toMatchObject({ data: 'data_isoform', isBinary: false });
+    expect(fetcher.mock.calls[1]?.[0]).toBe(prediction.cifUrl);
+  });
+
+  it('rejects disagreeing accession and file identity even without a pinned version', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse([{
+      ...model('P04637'), modelEntityId: 'AF-P04637-2-F1', uniprotAccession: 'P04637-2',
+    }]));
+    await expect(loadAlphaFoldStructure('P04637-2', new AbortController().signal, fetcher))
+      .rejects.toMatchObject({ code: 'invalid-file' });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
   it('normalizes UniProt input, fetches metadata, and prefers BCIF', async () => {
     const bcifUrl = `${origin}/files/AF-P69905-F1-model_v6.bcif`;
     const fetcher = vi

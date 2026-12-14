@@ -30,12 +30,12 @@ export function pageScanPresentation(
     return {
       heading: '',
       showResults: false,
-      status: 'No structures found on this page.',
+      status: 'No identifiers detected on this page.',
     };
   }
 
   return {
-    heading: `${detectedStructureCount} ${detectedStructureCount === 1 ? 'STRUCTURE' : 'STRUCTURES'} FOUND`,
+    heading: `${detectedStructureCount} ${detectedStructureCount === 1 ? 'IDENTIFIER' : 'IDENTIFIERS'} DETECTED`,
     showResults: true,
     status: '',
   };

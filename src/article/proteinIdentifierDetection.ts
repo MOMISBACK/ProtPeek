@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { AlphaFoldIdentifier } from '../structures/identifiers/alphafold';
 import { UniProtIdentifier } from '../structures/identifiers/uniprot';
+import { printedReferences } from './printedReferences';
 
 export type ArticleProteinIdentifier =
   | AlphaFoldIdentifier
@@ -11,11 +12,22 @@ export interface IndexedProteinIdentifier {
   readonly index: number;
 }
 
-const UNIPROT_CONTEXT_LABEL_PATTERN = /\b(?:UniProt(?:KB)?(?:\s*\/\s*Swiss-Prot)?|Swiss[-\s]?Prot)(?:\s+(?:IDs?|identifiers?|accessions?(?:\s+numbers?)?|entries?))?\b/gi;
-const FIRST_UNIPROT_IDENTIFIER_PATTERN = /^\s*(?:[:#=]\s*)?(?:(?:is|was)\s+)?\(?\s*([a-z0-9]{6}(?:[a-z0-9]{4})?)(?![a-z0-9_])/i;
-const NEXT_UNIPROT_IDENTIFIER_PATTERN = /^\s*\)?\s*(?:[,/;]|\band\b|&)\s*\(?\s*([a-z0-9]{6}(?:[a-z0-9]{4})?)(?![a-z0-9_])/i;
-const ALPHAFOLD_IDENTIFIER_PATTERN = /(^|[^a-z0-9_])(AF-[a-z0-9]{6,10}-F[1-9][0-9]*)(?![a-z0-9_])/gi;
-const TRUSTED_VALUE_SEPARATOR = /\s*(?:[,/;]|&|\band\b)\s*/i;
+const UNIPROT_CONTEXT_LABEL_PATTERN = /\b(?:UniProt(?:KB)?(?:\s*\/\s*(?:Swiss-Prot|TrEMBL))?|Swiss[-\s]?Prot)\b(?:\s+(?:IDs?|identifiers?|accessions?(?:\s+(?:numbers?|nos?\.?))?|entry|entries)(?![a-z0-9_]))?/gi;
+// Capture complete isoform and release suffixes. A malformed suffix must never
+// fall back to a potentially different canonical protein or a newer release.
+const ACCESSION_SOURCE = '[a-z0-9]{6}(?:[a-z0-9]{4})?(?:[-‐‑–−][0-9]+)?';
+const LIST_SEPARATOR = '(?:[,;]\\s*(?:(?:and|or)\\s+)?|[/&]|\\b(?:and|or)\\b)';
+const FIRST_UNIPROT_IDENTIFIER_PATTERN = new RegExp(
+  `^\\s*(?:[:#=]\\s*)?(?:(?:is|was|are|were)\\s+)?(?:[(\\[]\\s*)?(${ACCESSION_SOURCE})(?![a-z0-9_‐‑–−-])`, 'i',
+);
+const NEXT_UNIPROT_IDENTIFIER_PATTERN = new RegExp(
+  `^\\s*(?:[)\\]]\\s*)?${LIST_SEPARATOR}\\s*(?:[(\\[]\\s*)?(${ACCESSION_SOURCE})(?![a-z0-9_‐‑–−-])`, 'i',
+);
+const ALPHAFOLD_IDENTIFIER_PATTERN = new RegExp(
+  `(^|[^a-z0-9_])(AF-${ACCESSION_SOURCE}-F[1-9][0-9]*(?:-model_v[1-9][0-9]*)?)(?![a-z0-9_-])`, 'gi',
+);
+const TRUSTED_VALUE_SEPARATOR = new RegExp(`\\s*${LIST_SEPARATOR}\\s*`, 'i');
+const MAX_CONTEXT_LENGTH = 1_024;
 
 function identifierKey(identifier: ArticleProteinIdentifier): string {
   return `${identifier.type}:${identifier.canonicalValue}`;
@@ -38,43 +50,24 @@ function contextualUniProtHits(text: string): IndexedProteinIdentifier[] {
   const hits: IndexedProteinIdentifier[] = [];
 
   for (const labelMatch of text.matchAll(UNIPROT_CONTEXT_LABEL_PATTERN)) {
-    const labelIndex = labelMatch.index;
-    const label = labelMatch[0];
-    if (labelIndex === undefined || label === undefined) continue;
-
-    const valueStart = labelIndex + label.length;
-    // Do not let a database mention lend context to a distant accession-like
-    // token later in the prose.
-    const tail = text.slice(valueStart, valueStart + 160);
-    const firstMatch = FIRST_UNIPROT_IDENTIFIER_PATTERN.exec(tail);
-    const firstValue = firstMatch?.[1];
-    if (firstMatch === null || firstValue === undefined) continue;
-
-    const firstIdentifier = UniProtIdentifier.parse(firstValue);
-    if (firstIdentifier === null) continue;
-
-    hits.push({
-      identifier: firstIdentifier,
-      index: valueStart + firstMatch[0].lastIndexOf(firstValue),
-    });
-
-    let consumed = firstMatch[0].length;
-    while (consumed < tail.length) {
-      const nextMatch = NEXT_UNIPROT_IDENTIFIER_PATTERN.exec(
-        tail.slice(consumed),
-      );
-      const nextValue = nextMatch?.[1];
-      if (nextMatch === null || nextValue === undefined) break;
-
-      const nextIdentifier = UniProtIdentifier.parse(nextValue);
-      if (nextIdentifier !== null) {
-        hits.push({
-          identifier: nextIdentifier,
-          index:
-            valueStart + consumed + nextMatch[0].lastIndexOf(nextValue),
-        });
+    let cursor = labelMatch.index + labelMatch[0].length;
+    const end = cursor + MAX_CONTEXT_LENGTH;
+    let pattern = FIRST_UNIPROT_IDENTIFIER_PATTERN;
+    while (cursor < end) {
+      const match = pattern.exec(text.slice(cursor, end));
+      const value = match?.[1];
+      if (!match || value === undefined) break;
+      cursor += match[0].length;
+      if (/[a-z0-9_‐‑–−-]/i.test(text[cursor] ?? '')) break;
+      const normalized = value.replace(/[‐‑–−]/g, '-');
+      const identifier = UniProtIdentifier.parse(normalized);
+      if (identifier !== null) {
+        hits.push({ identifier, index: cursor - value.length });
+      } else if (!UniProtIdentifier.isValid(normalized.split('-')[0] ?? '')) {
+        // Do not skip general prose in search of a later accession.
+        break;
       }
-      consumed += nextMatch[0].length;
+      pattern = NEXT_UNIPROT_IDENTIFIER_PATTERN;
     }
   }
 
@@ -89,7 +82,7 @@ function alphaFoldHits(text: string): IndexedProteinIdentifier[] {
     const value = match[2];
     if (value === undefined || match.index === undefined) continue;
 
-    const identifier = AlphaFoldIdentifier.parse(value);
+    const identifier = AlphaFoldIdentifier.parse(value.replace(/[‐‑–−]/g, '-'));
     if (identifier !== null) {
       hits.push({
         identifier,
@@ -108,9 +101,17 @@ function alphaFoldHits(text: string): IndexedProteinIdentifier[] {
 export function detectProteinIdentifierHitsInText(
   text: string,
 ): IndexedProteinIdentifier[] {
-  const ordered = [...contextualUniProtHits(text), ...alphaFoldHits(text)].sort(
-    (left, right) => left.index - right.index,
-  );
+  const ordered: IndexedProteinIdentifier[] = [];
+  for (const { index, value, url } of printedReferences(text)) {
+    if (url) {
+      for (const identifier of detectProteinIdentifiersInUrl(value)) ordered.push({ identifier, index });
+      continue;
+    }
+    for (const hit of [...contextualUniProtHits(value), ...alphaFoldHits(value)]) {
+      ordered.push({ identifier: hit.identifier, index: index + hit.index });
+    }
+  }
+  ordered.sort((left, right) => left.index - right.index);
   const byIdentity = new Map<string, IndexedProteinIdentifier>();
 
   for (const hit of ordered) {

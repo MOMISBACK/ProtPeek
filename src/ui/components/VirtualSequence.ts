@@ -23,6 +23,7 @@ export class VirtualSequence {
   readonly #options: VirtualSequenceOptions;
   readonly #resizeObserver: ResizeObserver;
   #chainId = '';
+  #labelId: string | undefined;
   #residues: readonly ResidueInfo[] = [];
   #selectedKeys = new Set<string>();
   #start = -1;
@@ -38,7 +39,8 @@ export class VirtualSequence {
     this.#resizeObserver.observe(this.element);
   }
 
-  setSequence(chainId: string, residues: readonly ResidueInfo[]): void {
+  setSequence(chainId: string, residues: readonly ResidueInfo[], labelId?: string): void {
+    this.#labelId = labelId;
     this.#chainId = chainId;
     this.#residues = residues;
     this.#spacer.style.width = `${Math.max(1, residues.length * CELL_WIDTH)}px`;
@@ -52,10 +54,13 @@ export class VirtualSequence {
     residues: readonly ResolvedResidueTarget[],
     scrollTo?: ResolvedResidueTarget,
   ): void {
-    this.#selectedKeys = new Set(residues.map(residueTargetKey));
+    this.#selectedKeys = new Set(residues
+      .filter(item => item.labelId === undefined || item.labelId === this.#labelId)
+      .map(item => residueTargetKey({ chainId: item.chainId, number: item.number,
+        insertionCode: item.insertionCode ?? '' })));
     if (scrollTo?.chainId === this.#chainId) {
       const index = this.#residues.findIndex((item) =>
-        item.authNumber === scrollTo.number &&
+        item.isObserved && item.authNumber === scrollTo.number &&
         item.insertionCode === (scrollTo.insertionCode ?? ''),
       );
       if (index >= 0) {
@@ -97,8 +102,11 @@ export class VirtualSequence {
       if (residue === undefined) continue;
       const number = residue.authNumber ?? residue.labelNumber ?? index + 1;
       const item = button('', { className: 'residue-cell' });
-      const key = `${residue.chainId}:${number}:${residue.insertionCode}`;
-      const selected = this.#selectedKeys.has(key);
+      const key = residueTargetKey({ chainId: residue.chainId, number, insertionCode: residue.insertionCode });
+      // Missing sites have label_seq_id only. It can coincide with a different
+      // observed residue's auth_seq_id (e.g. PRO 525 and unresolved LYS in 1AON).
+      const selected = residue.isObserved && residue.authNumber !== undefined &&
+        this.#selectedKeys.has(key);
       item.classList.toggle('is-selected', selected);
       item.setAttribute('aria-pressed', String(selected));
       item.classList.toggle('is-missing', !residue.isObserved);

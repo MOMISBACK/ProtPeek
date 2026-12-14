@@ -11,6 +11,7 @@ interface AlphaFoldPrediction {
   cifUrl?: unknown;
   entryId?: unknown;
   modelEntityId?: unknown;
+  latestVersion?: unknown;
   uniprotAccession?: unknown;
 }
 
@@ -19,15 +20,32 @@ function predictionIdentifier(prediction: AlphaFoldPrediction): AlphaFoldIdentif
     ? AlphaFoldIdentifier.parse(prediction.entryId) : null;
   const model = typeof prediction.modelEntityId === 'string'
     ? AlphaFoldIdentifier.parse(prediction.modelEntityId) : null;
+  if ((prediction.entryId != null && !entry) || (prediction.modelEntityId != null && !model)) return null;
   if (entry && model && entry.canonicalValue !== model.canonicalValue) return null;
   return entry ?? model;
 }
 
-function trustedDownloadUrl(value: unknown): string | undefined {
+function trustedDownloadUrl(
+  value: unknown,
+  model: AlphaFoldIdentifier,
+  extension: 'bcif' | 'cif',
+  latestVersion: unknown,
+): string | undefined {
   if (typeof value !== 'string') return undefined;
   try {
     const url = new URL(value);
-    return url.origin === ALPHAFOLD_ORIGIN ? url.href : undefined;
+    if (url.origin !== ALPHAFOLD_ORIGIN || url.username || url.password) return undefined;
+    const filename = decodeURIComponent(url.pathname.split('/').pop() ?? '');
+    if (!filename.toLowerCase().endsWith(`.${extension}`)) return undefined;
+    // A versioned filename is a second assertion of model identity. Do not
+    // treat a same-host link to a different isoform or fragment as a fallback.
+    if (/^AF-/i.test(filename) || model.version !== undefined) {
+      const file = AlphaFoldIdentifier.parse(filename);
+      if (!file || file.modelId !== model.modelId || file.version === undefined) return undefined;
+      if (model.version !== undefined && file.version !== model.version) return undefined;
+      if (latestVersion !== undefined && file.version !== latestVersion) return undefined;
+    }
+    return url.href;
   } catch {
     return undefined;
   }
@@ -110,15 +128,24 @@ export async function loadAlphaFoldStructure(
     throw new StructureLoadError('invalid-file', 'AlphaFold returned no model linked to the requested accession');
   }
   const selected = requestedModel
-    ? predictions.find(({ identifier }) => identifier.canonicalValue === requestedModel.canonicalValue)
-    : predictions[0];
+    ? predictions.find(({ identifier }) => identifier.modelId === requestedModel.modelId)
+    : predictions.find(({ identifier }) => identifier.fragment === 1) ?? predictions[0];
   if (!selected) {
     throw new StructureLoadError('not-found', 'The requested AlphaFold model was not found');
   }
   const { prediction, identifier } = selected;
+  const version = requestedModel?.version;
+  if (version !== undefined && (
+    (identifier.version !== undefined && identifier.version !== version) ||
+    (prediction.latestVersion !== undefined && prediction.latestVersion !== version)
+  )) {
+    // allVersions can include archived files for which the API provides no URL.
+    throw new StructureLoadError('not-found', 'The requested AlphaFold model version is unavailable');
+  }
 
-  const bcifUrl = trustedDownloadUrl(prediction.bcifUrl);
-  const cifUrl = trustedDownloadUrl(prediction.cifUrl);
+  const target = requestedModel?.version !== undefined ? requestedModel : identifier;
+  const bcifUrl = trustedDownloadUrl(prediction.bcifUrl, target, 'bcif', prediction.latestVersion);
+  const cifUrl = trustedDownloadUrl(prediction.cifUrl, target, 'cif', prediction.latestVersion);
   const candidates = [
     ...(bcifUrl === undefined
       ? []
@@ -133,7 +160,7 @@ export async function loadAlphaFoldStructure(
   }
 
   const result = await fetchFirstAvailable(candidates, signal, fetcher);
-  const entryId = identifier.canonicalValue;
+  const entryId = target.canonicalValue;
 
   return {
     data: result.data,

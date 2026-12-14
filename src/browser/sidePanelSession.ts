@@ -5,6 +5,12 @@ export interface SidePanelTabActivatedMessage {
   windowId: number;
 }
 
+export interface ToolbarRefreshMessage {
+  tabId: number;
+  type: 'protpeek-toolbar-refresh';
+  windowId: number;
+}
+
 export interface ArticlePageChangedMessage {
   type: 'protpeek-article-page-changed';
 }
@@ -12,7 +18,6 @@ export interface ArticlePageChangedMessage {
 export const ACTIVATION_REFRESH_DELAY_MS = 100;
 export const ARTICLE_CHANGE_REFRESH_DELAY_MS = 500;
 export const ARTICLE_CHANGE_MAX_WAIT_MS = 2_000;
-const COMPLETION_COALESCE_WINDOW_MS = 250;
 
 /** Coalesces mutation bursts before asking the panel to rescan the page. */
 export class ArticleChangeRefreshDebouncer {
@@ -57,23 +62,6 @@ export class ArticleChangeRefreshDebouncer {
   #flush(): void {
     this.cancel();
     this.#callback();
-  }
-}
-
-/** Avoids a delayed activation scan immediately after a completed-page scan. */
-export class TabRefreshDeduper {
-  readonly #lastCompletionByTab = new Map<number, number>();
-
-  recordCompletion(tabId: number, now: number): void {
-    this.#lastCompletionByTab.set(tabId, now);
-  }
-
-  shouldRunActivation(tabId: number, now: number): boolean {
-    const completedAt = this.#lastCompletionByTab.get(tabId);
-    return (
-      completedAt === undefined ||
-      now - completedAt >= COMPLETION_COALESCE_WINDOW_MS
-    );
   }
 }
 
@@ -128,13 +116,13 @@ export function sidePanelTabActivatedMessage(
   return { tabId, type: 'protpeek-side-panel-tab-activated', windowId };
 }
 
-export function parseSidePanelTabActivatedMessage(
+export function parsePanelMessage(
   value: unknown,
-): SidePanelTabActivatedMessage | undefined {
+): SidePanelTabActivatedMessage | ToolbarRefreshMessage | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const message = value as Record<string, unknown>;
   if (
-    message.type !== 'protpeek-side-panel-tab-activated' ||
+    (message.type !== 'protpeek-side-panel-tab-activated' && message.type !== 'protpeek-toolbar-refresh') ||
     typeof message.tabId !== 'number' ||
     !Number.isSafeInteger(message.tabId) ||
     message.tabId < 0 ||
@@ -146,7 +134,14 @@ export function parseSidePanelTabActivatedMessage(
   }
   return {
     tabId: message.tabId,
-    type: 'protpeek-side-panel-tab-activated',
+    type: message.type,
     windowId: message.windowId,
   };
+}
+
+export function parseSidePanelTabActivatedMessage(
+  value: unknown,
+): SidePanelTabActivatedMessage | undefined {
+  const message = parsePanelMessage(value);
+  return message?.type === 'protpeek-side-panel-tab-activated' ? message : undefined;
 }

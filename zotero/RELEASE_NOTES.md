@@ -1,3 +1,17 @@
+# ProtPeek for Zotero 0.1.12 (unreleased)
+
+- Detect PDB identifiers in mixed EMDB/PDB lists and preserve explicit UniProt isoforms and AlphaFold fragments. The Article count now refers to detected identifiers.
+- Check link destinations in local HTML and XHTML snapshots, including anchors with no identifier in the visible text. The extra pass is limited to 4 MiB, 60,000 markup delimiters and 5,000 absolute HTTP(S) links of up to 1,000 characters.
+- Rejoin identifiers split across lines in PDF text, preserving UniProt isoforms and AlphaFold fragment and version suffixes. Zotero’s built-in PDF worker still reads all pages. The repair runs only on the extracted text in memory.
+- Share one lifecycle listener per reader document so temporary selection menus can be discarded when they close.
+- Separate free ligands from polymer residues with the same chemical code. Avoid highlighting unresolved sequence positions when selecting observed residues.
+- Export visible coordinates from one model with matching chain records. Partial exports use `-subset.cif`. Keep the source deposit for assembly instructions and annotations.
+- Clear stale loading messages after an error and prevent export of an earlier structure while its replacement has failed.
+
+The [latest published XPI](https://github.com/MOMISBACK/ProtPeek/releases/download/zotero-v0.1.11/protpeek-zotero-0.1.11.xpi) remains 0.1.11. See [validation and limitations](./VALIDATION.md) for the automated coverage. The 0.1.12 build has not been tested in the native Zotero GUI.
+
+---
+
 # ProtPeek for Zotero 0.1.11
 
 - Replace the footer action with **Join Android Beta** and open the ProtPeek Google Group through Zotero's external-browser callback.

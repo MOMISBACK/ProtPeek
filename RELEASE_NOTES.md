@@ -1,3 +1,22 @@
+# Browser 0.1.19
+
+- Open ProtPeek alongside a public PDF to find PDB, UniProt and AlphaFold identifiers in the text and links. The extension requests the active PDF from its host without browser cookies or a referrer and scans the document locally.
+- Choose **Open PDF** or drop a local copy on **Article** for downloaded or restricted papers. Refresh to return to the web page.
+- Recognize identifiers split across lines, keep explicit isoforms, and discard stale PDF results after navigation. Jumping within an open PDF does not request the same file again.
+- Use Chrome 125+ or Firefox desktop 140+ for PDF scanning. The browser reader supports text-based PDF files up to 32 MiB and 250 pages.
+- Preserve the existing host and browser API permissions. The Firefox data disclosure now includes the active PDF URL requested from its original host. Review the [privacy details](./PRIVACY.md).
+
+This build also includes the changes prepared for 0.1.18 below.
+
+## Changes since 0.1.17
+
+- Select free ligands independently of polymer residues. Preserve author ID case, insertion codes and the identity of chains with a shared author ID. Limit sequence highlights to observed residues.
+- Export visible coordinates with matching chain and entity tables. Name partial exports `-subset.cif`. Reopen asymmetric residue selections across multiple copies of a polymer.
+- Detect mixed PDB/EMDB lists and printed links, filter years in prose, and preserve explicit UniProt isoforms, AlphaFold fragments and versions. Report unavailable models and failed downloads.
+- Scan from the active panel, discard stale results after tab switches or closure, and count identifiers in the Article badge. Serialize updates to review preferences.
+- Identify the model retained after a failed replacement. Require an explicit return to that model before enabling exports. Clear loading indicators after cancellation and WebGL errors.
+- Refresh development dependencies. The release adds no browser permissions or runtime dependencies.
+
 # Browser 0.1.17
 
 - Replace the footer action with **Join Android Beta**, linking to the public ProtPeek Google Group.

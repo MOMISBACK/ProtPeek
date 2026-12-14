@@ -7,6 +7,8 @@ const COMMON_COFACTORS = new Set([
   'ATP',
   'COA',
   'FAD',
+  'FES',
+  'F3S',
   'FMN',
   'HEM',
   'NAD',
@@ -29,10 +31,10 @@ export function isWaterComponent(compId: string): boolean {
 }
 
 function ligandKind(instance: NonPolymerInstance): LigandKind {
-  if (instance.atomCount <= 1) return 'ion';
-  return COMMON_COFACTORS.has(instance.compId.toUpperCase())
-    ? 'cofactor'
-    : 'organic';
+  const id = instance.compId.toUpperCase();
+  if (COMMON_COFACTORS.has(id)) return 'cofactor';
+  if (instance.atomCount === 1 || id === 'PO4' || id === 'SO4') return 'ion';
+  return 'other';
 }
 
 export function aggregateLigands(

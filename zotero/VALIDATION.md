@@ -3,6 +3,22 @@
 Historical native checks are version-specific; the most recent recorded
 native icon/feedback check is 0.1.9 (see RELEASE_NOTES.md).
 
+## Version 0.1.12 (unreleased)
+
+**No native Zotero GUI test has been run for 0.1.12.** The checks below cover code paths with simulated Zotero services and a separate Firefox test. Earlier desktop results apply only to the versions named below.
+
+- All 63 tests in the eight Zotero suites passed in the targeted run. They cover attachment selection, full-document PDF extraction through a mocked worker, HTML link extraction, menu controls, viewer preferences and export callbacks.
+- The PDF integration test supplies wrapped PDB, UniProt and AlphaFold identifiers through a simulated `PDFWorker.getFullText` call. It expects exactly `7YWY`, `P04637-2` and `AF-P04637-2-F1-model_v6`. A separate test checks that the same line breaks in HTML stay untouched. An in-memory Vite build included the shared text normalizer in the plugin bootstrap. Neither the bootstrap nor the viewer bundled any modules from `pdfjs-dist`. Zotero provides its own PDF engine.
+- A simulated reader created and discarded 1,000 selection menus in one document. It registered one page-hide listener. Shutdown removed the listener and active plugin controls while preserving an unrelated button. This checks control ownership and listener counts. It does not measure heap usage in Zotero.
+- The HTML reader ran separately in a privileged Firefox 153.8.0 window on Linux using a temporary profile. It extracted both anchor destinations from a local test file. A local HTTP server observed the explicit control request and no requests for the anchor, image, iframe, object, stylesheet, CSS import, prefetch or scripts in the snapshot. The test used the same bounded file read and inert template as the plugin.
+- Link enrichment inspects the first 4 MiB of local HTML or XHTML. It skips documents with over 60,000 opening angle brackets in that prefix and accepts up to 5,000 absolute HTTP(S) links of at most 1,000 characters. Links outside these limits can be missed. These limits apply only to HTML links.
+
+### Native checks still needed
+
+1. Install the development XPI in a disposable Zotero profile. Open a multi-page PDF with an identifier split across two lines. Compare the detected identifier with the printed accession and verify the isoform suffix. Open an HTML snapshot containing a structure link labelled “here”. Check the reader toolbar, selection menu, article count, rescan and plugin shutdown.
+2. Open 6CSE, isolate the free ALA ligand and save through the system dialog. Reopen the `-subset.cif` file and verify six ligand atoms, no polymer atoms and no assembly definitions referencing removed chains. On 7YWY, verify that `a:197` and `A:197` retain their distinct author chain IDs.
+3. Try a failed replacement, confirm that no stale download is available, then reopen a valid model. Check PNG and coordinate exports, cancellation and overwrite confirmation on each target platform. Mocked callbacks cannot establish native file-dialog or WebGL behaviour.
+
 ## Version 0.1.11 audit and Android beta link
 
 The shared footer is **Join Android Beta** and its fixed destination is
@@ -73,7 +89,7 @@ also checks that the Zotero XPI builds and passes package verification. This is
 the earlier versions stated in their headings.
 
 
-## Automated checks
+## Historical automated checks (391-test baseline)
 
 - TypeScript type checking and ESLint passed.
 - All 34 Vitest suites passed: 391 tests, including GRO coordinate conversion, concatenated frames, optional velocities, inferred chains, author residue numbering, and mmCIF export naming, plus including the improved shared PDB scanner, attachment extraction, all-page PDF scanning, missing files, empty text, pinned-document/race handling, the Zotero menu adapter, and the persistent background preference's narrow bridge, malformed-value handling, and reopen behaviour.

@@ -45,6 +45,30 @@ describe('Zotero article integration', () => {
     expect(result.error).toContain('Download it in Zotero first');
   });
 
+  it('repairs PDF line wraps without losing isoforms, fragments or model versions', async () => {
+    const pdf = attachment();
+    const api = host([pdf], 'PDB 7Y\nWY. UniProt P04637-\n2. AF-P04637-2-\nF1-model_v6.');
+    const readHtml = vi.fn(async () => []);
+    const result = await scanZoteroArticle(api, pdf, readHtml);
+    expect(api.PDFWorker.getFullText).toHaveBeenCalledExactlyOnceWith(pdf.id, null, true);
+    expect(readHtml).not.toHaveBeenCalled();
+    expect(result.error).toBeUndefined();
+    expect(result.structures.map(({ id }) => id)).toEqual([
+      '7ywy', 'P04637-2', 'AF-P04637-2-F1-model_v6',
+    ]);
+  });
+
+  it('leaves HTML text boundaries intact while scanning complete identifiers', async () => {
+    const html = attachment({
+      attachmentContentType: 'text/html',
+      attachmentText: Promise.resolve('PDB 7Y\nWY. PDB 1AON.'),
+    });
+    const api = host([html]);
+    const result = await scanZoteroArticle(api, html);
+    expect(api.PDFWorker.getFullText).not.toHaveBeenCalled();
+    expect(result.structures.map(({ id }) => id)).toEqual(['1aon']);
+  });
+
   it('reports image-only documents instead of claiming that no structures exist', async () => {
     const pdf = attachment();
     const result = await scanZoteroArticle(host([pdf], '  '), pdf);
@@ -57,6 +81,34 @@ describe('Zotero article integration', () => {
     const result = await scanZoteroArticle(api, html);
     expect(api.PDFWorker.getFullText).not.toHaveBeenCalled();
     expect(result.structures[0]?.id).toBe('9xyz');
+  });
+
+  it('detects an official link in a textless local snapshot with no parent URL', async () => {
+    const html = attachment({
+      attachmentContentType: 'application/xhtml+xml',
+      attachmentText: Promise.resolve(''),
+      getFilePathAsync: async () => '/local/paper.xhtml',
+    });
+    const read = vi.fn(async () => [
+      { href: 'https://www.rcsb.org/structure/7YWY' },
+      { href: 'https://unrelated.example/structure/1AON' },
+    ]);
+    const result = await scanZoteroArticle(host([html]), html, read);
+    expect(read).toHaveBeenCalledWith('/local/paper.xhtml');
+    expect(result.error).toBeUndefined();
+    expect(result.structures).toMatchObject([{ id: '7ywy', sources: ['link'] }]);
+  });
+
+  it('keeps extracted HTML text on read failure and never reads a PDF or missing file as HTML', async () => {
+    const html = attachment({ attachmentContentType: 'text/html' });
+    const read = vi.fn(async () => { throw new Error('Host unavailable'); });
+    const result = await scanZoteroArticle(host([html]), html, read);
+    expect(result.structures[0]?.id).toBe('9xyz');
+    const missing = attachment({ attachmentContentType: 'text/html', getFilePathAsync: async () => false });
+    await scanZoteroArticle(host([missing]), missing, read);
+    const pdf = attachment();
+    await scanZoteroArticle(host([pdf]), pdf, read);
+    expect(read).toHaveBeenCalledOnce();
   });
 
   it('resolves a parent reference to its PDF instead of scanning unrelated items', async () => {

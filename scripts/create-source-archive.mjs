@@ -48,7 +48,8 @@ const archivePath = resolve(
   OUTPUT_DIR,
   `${packageJson.name}-${packageJson.version}-sources.zip`,
 );
-runGit(['archive', '--format=zip', `--output=${archivePath}`, 'HEAD']);
+runGit(['archive', '--format=zip', `--output=${archivePath}`, 'HEAD', '--', '.',
+  ':(exclude)android/releases/**', ':(exclude)android/gradle/wrapper/gradle-wrapper.jar']);
 
 const size = statSync(archivePath).size;
 if (size === 0) {

@@ -86,10 +86,27 @@ describe('fetchFirstAvailable', () => {
     ).resolves.toMatchObject({ data: 'fallback', isBinary: false });
   });
 
-  it('reports not-found when the final service candidate returns 404', async () => {
+  it.each([[503, 404], [429, 404], [404, 503], [404, 429]])(
+    'does not report missing data for HTTP %i then %i', async (first, last) => {
+      const fetcher = vi.fn<typeof fetch>()
+        .mockResolvedValueOnce(new Response(null, { status: first }))
+        .mockResolvedValueOnce(new Response(null, { status: last }));
+      await expect(fetchFirstAvailable([binaryCandidate, textCandidate], new AbortController().signal, fetcher))
+        .rejects.toMatchObject({ code: 'network', message: `Structure service returned HTTP ${first === 404 ? last : first}` });
+    });
+
+  it.each([404, 503])('preserves a file size failure when the fallback returns %i', async status => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response('invalid', { headers: { 'content-length': String(512 * 1024 * 1024 + 1) } }))
+      .mockResolvedValueOnce(new Response(null, { status }));
+    await expect(fetchFirstAvailable([binaryCandidate, textCandidate], new AbortController().signal, fetcher))
+      .rejects.toMatchObject({ code: 'file-too-large' });
+  });
+
+  it('reports not-found when all candidates return 404', async () => {
     const fetcher = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(new Response(null, { status: 404 }));
 
     await expect(

@@ -5,6 +5,7 @@ import { identifierFromContextMenuSelection } from '../extension/contextMenuSele
 import { parseStructureIdentifier } from '../structures/identifiers';
 import { ANDROID_BETA_URL } from '../ui/feedback';
 import { resolveArticleAttachment, scanZoteroArticle, isSupportedAttachment } from './article';
+import { snapshotHtmlLinks } from './htmlLinks';
 import { createZoteroExportActions } from './nativeExport';
 import type { ZoteroFilePicker } from './nativeExport';
 import { createZoteroBackgroundPreference } from './viewerBackgroundPreference';
@@ -56,6 +57,7 @@ interface ZoteroPluginHost extends ZoteroArticleHost {
 declare const Zotero: ZoteroPluginHost;
 declare const ChromeUtils: { importESModule(url: string): { FilePicker: new () => ZoteroFilePicker } };
 declare const IOUtils: {
+  read(path: string, options: { maxBytes: number }): Promise<Uint8Array>;
   write(path: string, data: Uint8Array, options: { mode: 'create' | 'overwrite' }): Promise<number>;
 };
 declare const Services: { io: { newURI(url: string): unknown } };
@@ -68,21 +70,34 @@ const PLUGIN_ID = 'protpeek-zotero@momisback.github.io';
 const XHTML = 'http://www.w3.org/1999/xhtml';
 const ITEM_PANE_ICON_URL = 'chrome://protpeek/content/icon-toolbar-16.png';
 const viewers = new Set<Window>();
-const controls = new Map<Element, () => void>();
+const controlDocuments = new Set<Document>();
+const controls = new WeakSet<Element>();
 let chromeHandle: { destruct(): void } | undefined;
 let sectionId: string | undefined;
 let alive = false;
 
 function rememberControl(control: Element): void {
+  // Zotero replaces selection popups without closing the reader. Track only
+  // their document, so discarded buttons and their click handlers can be GC'd.
+  control.setAttribute('data-protpeek-control', '');
+  controls.add(control);
   const doc = control.ownerDocument;
-  const owner = doc.defaultView;
-  const onPageHide = (event: Event): void => {
-    if (event.target !== doc) return;
-    controls.delete(control);
-    owner?.removeEventListener('pagehide', onPageHide);
-  };
-  controls.set(control, () => owner?.removeEventListener('pagehide', onPageHide));
-  owner?.addEventListener('pagehide', onPageHide);
+  if (controlDocuments.has(doc)) return;
+  controlDocuments.add(doc);
+  doc.defaultView?.addEventListener('pagehide', onPageHide);
+}
+
+function onPageHide(event: PageTransitionEvent): void {
+  const doc = event.target as Document | null;
+  if (doc !== null && !event.persisted) releaseControls(doc);
+}
+
+function releaseControls(doc: Document): void {
+  if (!controlDocuments.delete(doc)) return;
+  doc.defaultView?.removeEventListener('pagehide', onPageHide);
+  for (const control of doc.querySelectorAll('[data-protpeek-control]')) {
+    if (controls.has(control)) control.remove();
+  }
 }
 
 async function open(itemId?: number, identifier?: string): Promise<Window | undefined> {
@@ -121,7 +136,9 @@ async function open(itemId?: number, identifier?: string): Promise<Window | unde
     ...(identifier === undefined ? {} : { initialIdentifier: identifier }),
     scan: () => attachment === undefined
       ? Promise.resolve({ tabId, title, error, structures: [] })
-      : scanZoteroArticle(Zotero, attachment),
+      : scanZoteroArticle(Zotero, attachment, (path) => snapshotHtmlLinks(
+          owner.document, (maxBytes) => IOUtils.read(path, { maxBytes }),
+        )),
     // Retain the legacy callback name for older viewer bridges; both actions
     // now open the Android beta group through Zotero's external browser.
     openFeedbackForm: () => Zotero.launchURL(ANDROID_BETA_URL),
@@ -202,7 +219,7 @@ function onMainWindowLoad({ window }: { window: ZoteroWindow }): void {
 }
 
 function onMainWindowUnload({ window }: { window: ZoteroWindow }): void {
-  window.document.getElementById('protpeek-tools-menu')?.remove();
+  releaseControls(window.document);
 }
 
 async function startup({ rootURI }: { rootURI: string }): Promise<void> {
@@ -241,8 +258,7 @@ function shutdown(): void {
   alive = false;
   for (const viewer of viewers) if (!viewer.closed) viewer.close();
   viewers.clear();
-  for (const [control, release] of controls) { release(); control.remove(); }
-  controls.clear();
+  for (const doc of controlDocuments) releaseControls(doc);
   Zotero.Reader.unregisterEventListener('renderToolbar', readerToolbar);
   Zotero.Reader.unregisterEventListener('renderTextSelectionPopup', selectionPopup);
   if (sectionId !== undefined) Zotero.ItemPaneManager.unregisterSection(sectionId);

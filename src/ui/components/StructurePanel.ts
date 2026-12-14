@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import { chainTargetKey, chainTargetName, type ChainTarget } from '../../structures/chainTarget';
 import { parseResidueSelection } from '../../sequence/residueSelectionParser';
 import { formatResidueSelection, residueTargetKey } from '../../sequence/formatResidueSelection';
 import type { ResolvedResidueTarget } from '../../sequence/resolveResidueSelection';
@@ -22,7 +23,7 @@ import type { SequenceClickModifiers } from './VirtualSequence';
 
 export interface StructurePanelCallbacks {
   onBackground: (background: ViewerBackground) => void;
-  onChainVisible: (chainId: string, visible: boolean) => Promise<boolean>;
+  onChainVisible: (chainId: ChainTarget, visible: boolean) => Promise<boolean>;
   onColorMode: (mode: StructureColorMode) => Promise<boolean>;
   onColorSelection: (color: number | null) => Promise<boolean>;
   onFocusSelection: () => void;
@@ -70,6 +71,7 @@ export class StructurePanel {
   readonly #showAllButton = button('Show all', { className: 'text-button' });
   #metadata: StructureMetadata | undefined;
   #colorMode: StructureColorMode = 'chain';
+  readonly #duplicateAuthors = new Set<string>();
   readonly #hiddenChains = new Set<string>();
   #focusActive = false;
   #hasSelectionColors = false;
@@ -78,6 +80,7 @@ export class StructurePanel {
   #representation: StructureRepresentation = 'cartoon';
   #representationRequest = 0;
   #selectedChain = '';
+  #selectedLabelId: string | undefined;
   #selectionColor: number | null = null;
   #selectionRepresentation: SelectionRepresentation = 'highlight';
   #selectionRepresentationRequest = 0;
@@ -110,6 +113,12 @@ export class StructurePanel {
 
   setMetadata(metadata: StructureMetadata): void {
     this.#metadata = metadata;
+    this.#duplicateAuthors.clear();
+    const seen = new Set<string>();
+    for (const chain of metadata.chains) {
+      if (seen.has(chain.authId)) this.#duplicateAuthors.add(chain.authId);
+      seen.add(chain.authId);
+    }
     this.#hiddenChains.clear();
     this.#focusActive = false;
     this.#hasSelectionColors = false;
@@ -122,6 +131,7 @@ export class StructurePanel {
     this.#selectionColor = null;
     this.#selectionRepresentation = 'highlight';
     this.#selectedChain = metadata.chains[0]?.authId ?? '';
+    this.#selectedLabelId = metadata.chains[0]?.labelId;
     this.#renderEntities();
     this.#renderSequence();
     this.#setSelectValue(this.#representationSelect, 'cartoon');
@@ -139,6 +149,7 @@ export class StructurePanel {
 
   clear(): void {
     this.#metadata = undefined;
+    this.#duplicateAuthors.clear();
     this.#hiddenChains.clear();
     this.#focusActive = false;
     this.#hasSelectionColors = false;
@@ -147,6 +158,7 @@ export class StructurePanel {
     this.#representation = 'cartoon';
     this.#colorMode = 'chain';
     this.#selectedChain = '';
+    this.#selectedLabelId = undefined;
     this.#selection = {};
     this.#sequenceAnchor = null;
     this.#selectionColor = null;
@@ -203,13 +215,27 @@ export class StructurePanel {
       this.#setSelection({}, false);
       return;
     }
-    if (residue.chainId !== this.#selectedChain) {
+    if (residue.isPolymer === false) {
+      this.#sequenceAnchor = null;
+      this.#setSelection({ ligands: [{
+        compId: residue.compId,
+        chainId: residue.chainId,
+        ...(residue.labelId === undefined ? {} : { labelId: residue.labelId }),
+        number: residue.number,
+        insertionCode: residue.insertionCode,
+      }] }, false);
+      return;
+    }
+    if (residue.chainId !== this.#selectedChain || residue.labelId !== this.#selectedLabelId) {
       this.#selectedChain = residue.chainId;
+      this.#selectedLabelId = residue.labelId;
       this.#renderSequence();
     }
     const target: ResolvedResidueTarget = {
       chainId: residue.chainId,
       number: residue.number,
+      ...(residue.labelId !== undefined && this.#duplicateAuthors.has(residue.chainId)
+        ? { labelId: residue.labelId } : {}),
       ...(residue.insertionCode ? { insertionCode: residue.insertionCode } : {}),
     };
     this.#sequenceAnchor = target;
@@ -457,6 +483,10 @@ export class StructurePanel {
     this.inspector.append(this.#customizationPanel);
   }
 
+  #chainTarget({ authId, labelId }: ChainInfo): ChainTarget {
+    return this.#duplicateAuthors.has(authId) ? { authId, labelId } : authId;
+  }
+
   #renderEntities(): void {
     this.#chainList.replaceChildren(
       element('span', { className: 'entity-label', text: 'Chains' }),
@@ -466,17 +496,21 @@ export class StructurePanel {
     if (metadata === undefined) return;
 
     for (const chain of metadata.chains) {
-      const visible = !this.#hiddenChains.has(chain.authId);
+      const target = this.#chainTarget(chain);
+      const key = chainTargetKey(target);
+      const name = chainTargetName(target);
+      const visible = !this.#hiddenChains.has(key);
       const wrapper = element('div', { className: 'chain-control' });
       wrapper.classList.toggle('is-hidden', !visible);
-      wrapper.classList.toggle('is-current', chain.authId === this.#selectedChain);
+      wrapper.classList.toggle('is-current', chain.authId === this.#selectedChain &&
+        (this.#selectedLabelId === undefined || chain.labelId === this.#selectedLabelId));
       wrapper.setAttribute('role', 'group');
-      wrapper.setAttribute('aria-label', `Chain ${chain.authId}`);
-      const chip = button(`Chain ${chain.authId}`, {
+      wrapper.setAttribute('aria-label', `Chain ${name}`);
+      const chip = button(`Chain ${name}`, {
         className: 'entity-chip chain-chip',
-        title: chain.entityDescription || `Chain ${chain.authId}`,
+        title: chain.entityDescription || `Chain ${name}`,
       });
-      const selected = this.#selection.chains?.includes(chain.authId) ?? false;
+      const selected = this.#selection.chains?.some(item => chainTargetKey(item) === key) ?? false;
       wrapper.classList.toggle('is-selected', selected);
       chip.classList.toggle('is-selected', selected);
       chip.setAttribute(
@@ -485,7 +519,7 @@ export class StructurePanel {
       );
       chip.addEventListener('click', () => this.#selectChain(chain));
 
-      const visibilityLabel = `${visible ? 'Hide' : 'Show'} chain ${chain.authId}`;
+      const visibilityLabel = `${visible ? 'Hide' : 'Show'} chain ${name}`;
       const visibility = button(visible ? 'Hide' : 'Show', {
         className: 'chain-visibility',
         title: visibilityLabel,
@@ -505,14 +539,14 @@ export class StructurePanel {
         this.#hasSelectionColors = false;
         this.#selectionColor = null;
         this.#syncColorSwatches();
-        if (visible) this.#hiddenChains.add(chain.authId);
-        else this.#hiddenChains.delete(chain.authId);
+        if (visible) this.#hiddenChains.add(key);
+        else this.#hiddenChains.delete(key);
         this.#modified = this.#isolateActive || this.#hiddenChains.size > 0;
         this.#syncModified();
-        void this.#callbacks.onChainVisible(chain.authId, !visible).then((completed) => {
+        void this.#callbacks.onChainVisible(target, !visible).then((completed) => {
           if (completed) return;
-          if (visible) this.#hiddenChains.delete(chain.authId);
-          else this.#hiddenChains.add(chain.authId);
+          if (visible) this.#hiddenChains.delete(key);
+          else this.#hiddenChains.add(key);
           this.#modified = this.#isolateActive || this.#hiddenChains.size > 0;
           this.#syncModified();
           this.#renderEntities();
@@ -558,16 +592,21 @@ export class StructurePanel {
 
   #selectChain(chain: ChainInfo): void {
     this.#selectedChain = chain.authId;
+    this.#selectedLabelId = chain.labelId;
     this.#sequenceAnchor = null;
-    this.#setSelection({ chains: [chain.authId] }, true);
+    this.#setSelection({ chains: [this.#chainTarget(chain)] }, true);
     this.#renderSequence();
     this.#callbacks.onSelect(this.#selection, true);
   }
 
   #selectResidue(residue: ResidueInfo, modifiers: SequenceClickModifiers): void {
     if (!residue.isObserved || residue.authNumber === undefined) return;
+    const matchingChains = this.#metadata?.chains.filter(item => item.authId === residue.chainId) ?? [];
+    const chain = matchingChains.find(item => item.labelId === this.#selectedLabelId) ?? matchingChains[0];
+    const label = matchingChains.length > 1 && chain !== undefined ? { labelId: chain.labelId } : {};
     const target: ResolvedResidueTarget = {
       chainId: residue.chainId,
+      ...label,
       number: residue.authNumber,
       ...(residue.insertionCode ? { insertionCode: residue.insertionCode } : {}),
     };
@@ -576,8 +615,7 @@ export class StructurePanel {
     );
     let clicked: ResolvedResidueTarget[] = [target];
     const anchor = this.#sequenceAnchor;
-    if (modifiers.range && anchor?.chainId === target.chainId) {
-      const chain = this.#metadata?.chains.find((item) => item.authId === target.chainId);
+    if (modifiers.range && anchor?.chainId === target.chainId && anchor.labelId === target.labelId) {
       const from = chain?.residues.findIndex((item) =>
         item.authNumber === anchor.number &&
         item.insertionCode === (anchor.insertionCode ?? ''),
@@ -592,6 +630,7 @@ export class StructurePanel {
           .filter((item) => item.isObserved && item.authNumber !== undefined)
           .map((item) => ({
             chainId: item.chainId,
+            ...label,
             number: item.authNumber!,
             ...(item.insertionCode ? { insertionCode: item.insertionCode } : {}),
           }));
@@ -611,7 +650,7 @@ export class StructurePanel {
     } else {
       next = clicked;
     }
-    if (!modifiers.range || anchor?.chainId !== target.chainId) {
+    if (!modifiers.range || anchor?.chainId !== target.chainId || anchor.labelId !== target.labelId) {
       this.#sequenceAnchor = target;
     }
     this.#setSelection({ residues: next }, false, target);
@@ -620,12 +659,13 @@ export class StructurePanel {
 
   #renderSequence(): void {
     const chain = this.#metadata?.chains.find(
-      (candidate) => candidate.authId === this.#selectedChain,
+      (candidate) => candidate.authId === this.#selectedChain &&
+        (this.#selectedLabelId === undefined || candidate.labelId === this.#selectedLabelId),
     );
     this.#sequenceTitle.textContent = chain === undefined
       ? 'Sequence'
-      : `Sequence · ${chain.authId}`;
-    this.#sequence.setSequence(chain?.authId ?? '', chain?.residues ?? []);
+      : `Sequence · ${chainTargetName(this.#chainTarget(chain))}`;
+    this.#sequence.setSequence(chain?.authId ?? '', chain?.residues ?? [], chain?.labelId);
     this.#sequence.setSelection(
       (this.#selection.residues ?? []).filter(
         (item): item is ResolvedResidueTarget => item.chainId !== undefined,
@@ -650,6 +690,7 @@ export class StructurePanel {
       const first = residues[0];
       if (first !== undefined && first.chainId !== this.#selectedChain) {
         this.#selectedChain = first.chainId;
+        this.#selectedLabelId = first.labelId;
         this.#renderSequence();
       }
       this.#sequenceAnchor = residues.length === 1 ? first ?? null : null;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-const UNIPROT_ACCESSION_PATTERN = /^(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})$/i;
+const UNIPROT_ACCESSION_PATTERN = /^(?:[OPQ][0-9][A-Z0-9]{3}[0-9]|[A-NR-Z][0-9](?:[A-Z][A-Z0-9]{2}[0-9]){1,2})(?:-([1-9][0-9]*))?$/i;
 
 export class UniProtIdentifier {
   readonly type = 'uniprot';
@@ -12,7 +12,9 @@ export class UniProtIdentifier {
   static parse(input: string): UniProtIdentifier | null {
     const candidate = input.trim();
 
-    return UNIPROT_ACCESSION_PATTERN.test(candidate)
+    const match = UNIPROT_ACCESSION_PATTERN.exec(candidate);
+    // Keep an explicit isoform even if the primary accession has a model.
+    return match && (match[1] === undefined || Number.isSafeInteger(Number(match[1])))
       ? new UniProtIdentifier(candidate.toUpperCase())
       : null;
   }

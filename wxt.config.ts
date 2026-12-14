@@ -1,12 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import { defineConfig } from 'wxt';
 
-const STRUCTURE_ORIGINS = [
-  'https://models.rcsb.org',
-  'https://files.rcsb.org',
-  'https://alphafold.ebi.ac.uk',
-];
-
 const ARTICLE_HOSTS = ['http://*/*', 'https://*/*'];
 
 const ICONS = {
@@ -40,7 +34,7 @@ export default defineConfig({
   manifest: ({ browser }) => ({
     name: 'ProtPeek – Protein Structure Viewer',
     short_name: 'ProtPeek',
-    description: 'View 3D protein structures while reading papers. Detect PDB IDs and open PDB or mmCIF files in your browser.',
+    description: 'Find PDB, UniProt and AlphaFold IDs in articles and PDFs. View 3D structures in your browser side panel.',
     homepage_url: 'https://github.com/MOMISBACK/ProtPeek',
     action: {
       default_icon: TOOLBAR_ICONS,
@@ -57,7 +51,9 @@ export default defineConfig({
     permissions: ['scripting', 'contextMenus', 'storage'],
     host_permissions: ARTICLE_HOSTS,
     content_security_policy: {
-      extension_pages: `script-src 'self'; object-src 'self'; connect-src ${STRUCTURE_ORIGINS.join(' ')};`,
+      // The active document may be hosted by any publisher. Only extension
+      // resources can provide code, including the bundled PDF.js worker.
+      extension_pages: "script-src 'self'; object-src 'self'; worker-src 'self'; connect-src 'self' https: http:;",
     },
     ...(browser === 'chrome'
       ? { minimum_chrome_version: '116' }
@@ -67,7 +63,7 @@ export default defineConfig({
           browser_specific_settings: {
             gecko: {
               data_collection_permissions: {
-                required: ['searchTerms'],
+                required: ['searchTerms', 'browsingActivity'],
               },
               id: 'protpeek@momisback.github.io',
               strict_min_version: '140.0',

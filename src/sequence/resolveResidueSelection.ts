@@ -7,6 +7,7 @@ import type {
 
 export interface ResolvedResidueTarget {
   chainId: string;
+  labelId?: string;
   insertionCode?: string;
   number: number;
 }
@@ -19,7 +20,11 @@ function chainForTerm(
     if (chains.length === 1 && chains[0] !== undefined) return chains[0];
     throw new Error('Specify a chain, for example A:254');
   }
-  const chain = chains.find((candidate) => candidate.authId === chainId);
+  const matches = chains.filter((candidate) => candidate.authId === chainId);
+  if (matches.length > 1) {
+    throw new Error(`Chain ${chainId} is ambiguous. Select the residue in the 3D view.`);
+  }
+  const chain = matches[0];
   if (chain === undefined) throw new Error(`Chain ${chainId} is not present`);
   return chain;
 }
@@ -32,7 +37,7 @@ function observedAt(chain: ChainInfo, number: number): ResidueInfo[] {
 
 function validateReference(chain: ChainInfo, reference: ResidueReference): ResidueInfo {
   const matches = observedAt(chain, reference.number).filter(
-    (residue) => residue.insertionCode.toUpperCase() === (reference.insertionCode ?? ''),
+    (residue) => residue.insertionCode === (reference.insertionCode ?? ''),
   );
   const label = `${chain.authId}:${reference.number}${reference.insertionCode ?? ''}`;
   if (matches.length === 0) {
@@ -91,12 +96,12 @@ export function resolveResidueSelection(
           (
             residue.authNumber !== term.start.number ||
             term.start.insertionCode === undefined ||
-            residue.insertionCode.toUpperCase() >= term.start.insertionCode
+            residue.insertionCode >= term.start.insertionCode
           ) &&
           (
             residue.authNumber !== term.end.number ||
             term.end.insertionCode === undefined ||
-            residue.insertionCode.toUpperCase() <= term.end.insertionCode
+            residue.insertionCode <= term.end.insertionCode
           ),
       );
       if (matches.length === 0) {

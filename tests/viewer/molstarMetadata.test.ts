@@ -56,7 +56,7 @@ describe('extractMolstarMetadata', () => {
         chainIds: ['B'],
         compId: 'ATP',
         count: 1,
-        kind: 'ion',
+        kind: 'cofactor',
       }),
     ]);
   });

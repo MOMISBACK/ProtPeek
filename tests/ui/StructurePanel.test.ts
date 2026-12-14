@@ -386,4 +386,49 @@ describe('StructurePanel compact controls', () => {
 
     panel.dispose();
   });
+
+  it('keeps ligand chips usable independently of the visible polymer and isolates the picked copy', () => {
+    const callbacks = createCallbacks();
+    const panel = new StructurePanel(callbacks);
+    Object.defineProperty(panel.inspector.querySelector('.sequence-scroll'), 'clientWidth', { value: 320 });
+    panel.setMetadata({
+      ...METADATA,
+      ligands: [{ compId: 'GLY', count: 2, kind: 'other', chainIds: ['A'] }],
+    });
+    buttonNamed(panel.entityStrip, 'Chain A').click();
+    panel.entityStrip.querySelector<HTMLButtonElement>('.chain-visibility')!.click();
+    expect(callbacks.onChainVisible).toHaveBeenCalledWith('A', false);
+    buttonNamed(panel.entityStrip, 'GLY ×2').click();
+    expect(callbacks.onSelect).toHaveBeenLastCalledWith({ ligands: [{ compId: 'GLY' }] }, true);
+    panel.highlightResidue({ ...SELECTED_RESIDUE, isPolymer: false, labelId: 'Q' });
+    expect(panel.inspector.querySelector<HTMLInputElement>('.selection-input')?.value).toBe('');
+    expect(panel.inspector.querySelector('.residue-cell.is-selected')).toBeNull();
+    buttonNamed(panel.inspector, 'Focus').click();
+    expect(callbacks.onFocusSelection).toHaveBeenCalledOnce();
+    panel.inspector.querySelector<HTMLButtonElement>('.color-swatch')!.click();
+    expect(callbacks.onColorSelection).toHaveBeenCalledOnce();
+    buttonNamed(panel.inspector, 'Isolate').click();
+    expect(callbacks.onIsolate).toHaveBeenCalledWith({
+      ligands: [{ ...SELECTED_RESIDUE, labelId: 'Q' }],
+    });
+    panel.dispose();
+  });
+
+  it('distinguishes chain selection and visibility for duplicate author IDs', () => {
+    const callbacks = createCallbacks();
+    const panel = new StructurePanel(callbacks);
+    const target = { authId: 'A', labelId: 'D' };
+    panel.setMetadata({
+      ...METADATA,
+      chains: [METADATA.chains[0]!, { ...METADATA.chains[0]!, ...target }],
+    });
+    buttonNamed(panel.entityStrip, 'Chain A (label D)').click();
+    expect(callbacks.onSelect).toHaveBeenLastCalledWith({ chains: [target] }, true);
+    expect(panel.entityStrip.querySelectorAll('.chain-control.is-current')).toHaveLength(1);
+    expect(panel.entityStrip.querySelectorAll('.chain-control.is-selected')).toHaveLength(1);
+    panel.entityStrip.querySelector<HTMLButtonElement>('[aria-label="Hide chain A (label D)"]')!.click();
+    expect(callbacks.onChainVisible).toHaveBeenCalledWith(target, false);
+    expect(panel.entityStrip.querySelectorAll('.chain-control.is-hidden')).toHaveLength(1);
+    panel.dispose();
+  });
 });

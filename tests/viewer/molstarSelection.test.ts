@@ -147,4 +147,76 @@ describe('Molstar selection schemas', () => {
     expect(selectedResidues(structure, { chains: ['missing'] })).toEqual([]);
     expect(selectedResidues(structure, {})).toEqual([]);
   });
+
+  it('separates free alanine, protein alanine and water even at the same author number', async () => {
+    const source = (await fixtureSource())
+      .replace('2 non-polymer', '2 non-polymer\n3 water')
+      .replace('A 1\nB 2', 'A 1\nB 2\nC 3')
+      .replace('HETATM 6 P P . ATP B', 'HETATM 6 C CA . ALA B')
+      .replace('101 ATP B P', '5 ALA A CA')
+      + '\nHETATM 7 N N . ALA B 2 . ? 7.250 0.000 0.000 1.00 20.0 ? 5 ALA A N 1\n'
+      + 'HETATM 8 O O . HOH C 3 . ? 9.000 0.000 0.000 1.00 20.0 ? 5 HOH A O 1\n';
+    const structure = await parseStructure(source);
+    const metadata = extractMolstarMetadata(structure, { kind: 'local', name: 'free-ala.cif' });
+    expect(metadata.ligands.map(l => [l.compId, l.count])).toEqual([['ALA', 1]]);
+    const labels = (selection: ViewerSelection) => {
+      const result: string[] = [];
+      const schema = schemaForSelection(selection, structure);
+      const loci = StructureElement.Schema.toLoci(structure, schema);
+      StructureElement.Loci.forEachLocation(loci, loc => {
+        result.push(StructureProperties.chain.label_asym_id(loc));
+      });
+      return result;
+    };
+    expect(labels({ ligands: [{ compId: 'ALA' }] })).toEqual(['B', 'B']);
+    expect(labels({ ligands: [{ compId: 'HOH' }] })).toEqual([]);
+    expect(labels({ ligands: [{ compId: 'GLY' }] })).toEqual([]);
+    expect(labels({ residues: [{ number: 5 }] })).toEqual(['A', 'A', 'A']);
+    expect(labels({ residues: [{ chainId: 'A', number: 5 }] })).toEqual(['A', 'A', 'A']);
+    expect(labels({ chains: ['A'] })).toEqual(['A', 'A', 'A', 'A', 'A']);
+  });
+
+  it('keeps ligand instances distinct by label chain and case-sensitive insertion code', async () => {
+    const source = (await fixtureSource())
+      .replace('A 1\nB 2', 'A 1\nB 2\nC 2')
+      .replace('101 ATP B P', '101 ATP A P')
+      + '\nHETATM 7 P P . ATP C 2 . ? 8.000 0.000 0.000 1.00 20.0 ? 101 ATP A P 1\n'
+      + 'HETATM 8 P P . ATP C 2 . a 9.000 0.000 0.000 1.00 20.0 ? 101 ATP A P 1\n';
+    const structure = await parseStructure(source);
+    const metadata = extractMolstarMetadata(structure, { kind: 'local', name: 'bound-atp.cif' });
+    expect(metadata.ligands).toMatchObject([{ compId: 'ATP', count: 3 }]);
+    const pick = { compId: 'ATP', chainId: 'A', labelId: 'C', number: 101 };
+    const ids = (ligand: NonNullable<ViewerSelection['ligands']>[number]) => {
+      const atomIds: number[] = [];
+      const schema = schemaForSelection({ ligands: [ligand] }, structure);
+      StructureElement.Loci.forEachLocation(StructureElement.Schema.toLoci(structure, schema),
+        loc => { atomIds.push(StructureProperties.atom.id(loc)); });
+      return atomIds.sort();
+    };
+    expect(ids({ compId: 'ATP' })).toEqual([6, 7, 8]);
+    expect(ids(pick)).toEqual([7]);
+    expect(ids({ ...pick, insertionCode: 'a' })).toEqual([8]);
+    expect(ids({ ...pick, insertionCode: 'A' })).toEqual([]);
+    expect(ids({ ...pick, labelId: 'B' })).toEqual([6]);
+    expect(ids({ ...pick, chainId: 'C' })).toEqual([]);
+    expect(ids({ ...pick, number: 100 })).toEqual([]);
+  });
+
+  it('restricts a 3D polymer pick to its label even for duplicate author IDs', async () => {
+    const input = (await fixtureSource()).replace('A 1\nB 2', 'A 1\nD 1\nB 2')
+      .replace('HETATM 6', 'ATOM 7 C CA . ALA D 1 1 ? 8.000 0.000 0.000 1.00 10.0 ? 5 ALA A CA 1\nHETATM 6');
+    const structure = await parseStructure(input);
+    for (const [labelId, size] of [['A', 5], ['D', 1]] as const) {
+      const byChain = schemaForSelection({ chains: [{ authId: 'A', labelId }] }, structure);
+      expect(StructureElement.Loci.size(StructureElement.Schema.toLoci(structure, byChain))).toBe(size);
+    }
+    const schema = schemaForSelection({
+      residues: [{ chainId: 'A', labelId: 'D', number: 5 }],
+    }, structure);
+    const loci = StructureElement.Schema.toLoci(structure, schema);
+    expect(StructureElement.Loci.size(loci)).toBe(1);
+    StructureElement.Loci.forEachLocation(loci, loc => {
+      expect(StructureProperties.chain.label_asym_id(loc)).toBe('D');
+    });
+  });
 });

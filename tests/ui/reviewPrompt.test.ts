@@ -100,6 +100,17 @@ describe('ReviewPromptSchedule', () => {
     expect(fixture.values[REVIEW_PROMPT_STORAGE_KEY]).toMatchObject({ promptCount: 2 });
   });
 
+  it('reserves one invitation when two eligible panels finish loading together', async () => {
+    const fixture = setup();
+    await becomeEligible(fixture, fixture.create());
+    fixture.at(37);
+    const results = await Promise.all([fixture.create(), fixture.create()].map(
+      panel => panel.recordSuccessfulUse(),
+    ));
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(fixture.values[REVIEW_PROMPT_STORAGE_KEY]).toMatchObject({ promptCount: 2 });
+  });
+
   it('does not count a clock moving backwards as another day', async () => {
     const fixture = setup();
     const schedule = fixture.create();
